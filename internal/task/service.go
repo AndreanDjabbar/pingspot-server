@@ -1,7 +1,9 @@
 package task
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"pingspot/internal/logger"
 	"pingspot/internal/model"
@@ -14,6 +16,7 @@ import (
 type TaskService interface {
 	AutoResolveReportTask(reportID uint) error
 	CreateNotificationTask(userID uint, title string, description string, entityID *string, entityType model.EntityType, category model.NotificationCategory, notificationType model.NotificationType) error
+	EnqueueNotificationTask(ctx context.Context, eventID uint64, payload CreateNotificationPayload) error
 	SendFollowerReportNotificationTask(report model.Report, user model.User) error
 	SendReportCommentNotificationTask(report model.Report, comment model.ReportComment, commenter model.User) error
 }
@@ -97,4 +100,41 @@ func (s *taskService) SendReportCommentNotificationTask(report model.Report, com
 	}
 	logger.Info("Send report comment notification task enqueued for", zap.Int("report_id", int(report.ID)))
 	return nil
+}
+
+func (s *taskService) EnqueueNotificationTask(
+    ctx context.Context,
+    eventID uint64,
+    payload CreateNotificationPayload,
+) error {
+    data, err := json.Marshal(payload)
+    if err != nil {
+        return fmt.Errorf("failed to marshal notification payload: %w", err)
+    }
+
+    task := asynq.NewTask(TaskCreateNotification, data)
+
+    _, err = s.client.EnqueueContext(
+        ctx,
+        task,
+        asynq.TaskID(fmt.Sprintf("outbox-notification-%d", eventID)),
+        asynq.ProcessIn(5*time.Second),
+        asynq.Retention(24*time.Hour),
+    )
+
+    if errors.Is(err, asynq.ErrTaskIDConflict) {
+        return nil
+    }
+
+    if err != nil {
+        return fmt.Errorf("failed to enqueue notification task: %w", err)
+    }
+
+    logger.Info(
+        "Notification task enqueued from outbox",
+        zap.Uint64("event_id", eventID),
+        zap.Uint("user_id", payload.UserID),
+    )
+
+    return nil
 }

@@ -1,19 +1,26 @@
 package main
 
 import (
+	"context"
 	"fmt"
 	"os"
+	"os/signal"
 	"pingspot/internal/config"
 	"pingspot/internal/infrastructure/database"
 	"pingspot/internal/infrastructure/redis"
 	"pingspot/internal/logger"
+	"pingspot/internal/outbox"
+	"pingspot/internal/repository"
 	"pingspot/internal/server"
+	"pingspot/internal/task"
 	"pingspot/internal/util"
 	asynqWorker "pingspot/internal/worker/asynq_worker"
 	cronWorker "pingspot/internal/worker/cron_worker"
 	"pingspot/migration"
 	"strconv"
+	"syscall"
 
+	"github.com/hibiken/asynq"
 	"go.uber.org/zap"
 )
 
@@ -74,6 +81,22 @@ func main() {
 			logger.Error("Failed to create uploads/main/report/comments directory", zap.Error(err))
 		}
 	}
+
+	outboxRepo := repository.NewOutboxRepository(db)
+	redisAddress := fmt.Sprintf("%s:%s", util.RedisHost(), util.RedisPort())
+	redisClient := asynq.NewClient(asynq.RedisClientOpt{Addr: redisAddress})
+	
+	tasksService := task.NewTaskService(redisClient)
+
+	outboxService := outbox.NewOutboxService(outboxRepo, tasksService)
+		ctx, stop := signal.NotifyContext(
+		context.Background(),
+		os.Interrupt,
+		syscall.SIGTERM,
+	)
+	defer stop()
+
+	go outboxService.Run(ctx)
 
 	workerServer := asynqWorker.NewWorkerServer(redisConfig)
 	client := workerServer.GetClient()
