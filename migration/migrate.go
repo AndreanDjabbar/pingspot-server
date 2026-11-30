@@ -169,6 +169,84 @@ func Migrate(db *gorm.DB) error {
 				return tx.Migrator().DropIndex(&model.Follow{}, "idx_unique_follow")
 			},
 		},
+		{
+			ID: "28112026_add_outbox_event_model",
+			Migrate: func(tx *gorm.DB) error {
+				return tx.AutoMigrate(&model.OutboxEvent{})
+			},
+			Rollback: func(tx *gorm.DB) error {
+				return tx.Migrator().DropTable(&model.OutboxEvent{})
+			},
+		},
+		{
+			ID: "28112026_add_outbox_event_dispatch_fields",
+			Migrate: func(tx *gorm.DB) error {
+				if !tx.Migrator().HasColumn(&model.OutboxEvent{}, "Status") {
+					if err := tx.Migrator().AddColumn(&model.OutboxEvent{}, "Status"); err != nil {
+						return err
+					}
+				}
+
+				if !tx.Migrator().HasColumn(&model.OutboxEvent{}, "AvailableAt") {
+					if err := tx.Migrator().AddColumn(&model.OutboxEvent{}, "AvailableAt"); err != nil {
+						return err
+					}
+				}
+
+				if !tx.Migrator().HasColumn(&model.OutboxEvent{}, "LockedUntil") {
+					if err := tx.Migrator().AddColumn(&model.OutboxEvent{}, "LockedUntil"); err != nil {
+						return err
+					}
+				}
+
+				if !tx.Migrator().HasIndex(&model.OutboxEvent{}, "idx_outbox_event_status") {
+					if err := tx.Migrator().CreateIndex(&model.OutboxEvent{}, "idx_outbox_event_status"); err != nil {
+						return err
+					}
+				}
+
+				if !tx.Migrator().HasIndex(&model.OutboxEvent{}, "idx_outbox_event_available_at") {
+					if err := tx.Migrator().CreateIndex(&model.OutboxEvent{}, "idx_outbox_event_available_at"); err != nil {
+						return err
+					}
+				}
+
+				return nil
+			},
+			Rollback: func(tx *gorm.DB) error {
+				if tx.Migrator().HasIndex(&model.OutboxEvent{}, "idx_outbox_event_available_at") {
+					if err := tx.Migrator().DropIndex(&model.OutboxEvent{}, "idx_outbox_event_available_at"); err != nil {
+						return err
+					}
+				}
+
+				if tx.Migrator().HasIndex(&model.OutboxEvent{}, "idx_outbox_event_status") {
+					if err := tx.Migrator().DropIndex(&model.OutboxEvent{}, "idx_outbox_event_status"); err != nil {
+						return err
+					}
+				}
+
+				if tx.Migrator().HasColumn(&model.OutboxEvent{}, "LockedUntil") {
+					if err := tx.Migrator().DropColumn(&model.OutboxEvent{}, "LockedUntil"); err != nil {
+						return err
+					}
+				}
+
+				if tx.Migrator().HasColumn(&model.OutboxEvent{}, "AvailableAt") {
+					if err := tx.Migrator().DropColumn(&model.OutboxEvent{}, "AvailableAt"); err != nil {
+						return err
+					}
+				}
+
+				if tx.Migrator().HasColumn(&model.OutboxEvent{}, "Status") {
+					if err := tx.Migrator().DropColumn(&model.OutboxEvent{}, "Status"); err != nil {
+						return err
+					}
+				}
+
+				return nil
+			},
+		},
 	})
 
 	err := m.Migrate()
