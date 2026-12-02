@@ -6,10 +6,13 @@ import (
 	"fmt"
 	"pingspot/internal/domain/report_service/dto"
 	reportRepository "pingspot/internal/domain/report_service/repository"
+	socialRepository "pingspot/internal/domain/social_service/repository"
 	userRepository "pingspot/internal/domain/user_service/repository"
 	"pingspot/internal/infrastructure/database"
 	"pingspot/internal/logger"
 	"pingspot/internal/model"
+	"pingspot/internal/outbox"
+	"pingspot/internal/repository"
 	"pingspot/internal/task"
 	"pingspot/internal/util"
 	"regexp"
@@ -382,6 +385,8 @@ type ReportService struct {
 	userProfileRepo    userRepository.UserProfileRepository
 	reportCommentRepo  reportRepository.ReportCommentRepository
 	reportSavedRepo    reportRepository.ReportSavedRepository
+	followRepo         socialRepository.FollowRepository
+	outboxRepo         repository.OutboxRepository
 }
 
 func NewreportService(
@@ -397,6 +402,8 @@ func NewreportService(
 	tasksService task.TaskService,
 	reportCommentRepo reportRepository.ReportCommentRepository,
 	reportSavedRepo reportRepository.ReportSavedRepository,
+	followRepo socialRepository.FollowRepository,
+	outboxRepo repository.OutboxRepository,
 ) *ReportService {
 	return &ReportService{
 		txManager:          txManager,
@@ -411,7 +418,30 @@ func NewreportService(
 		tasksService:       tasksService,
 		reportCommentRepo:  reportCommentRepo,
 		reportSavedRepo:    reportSavedRepo,
+		followRepo:         followRepo,
+		outboxRepo:         outboxRepo,
 	}
+}
+
+func (s *ReportService) enqueueReportFollowerNotification(
+	ctx context.Context,
+	tx *gorm.DB,
+	report model.Report,
+	actorID uint,
+	eventType string,
+	title string,
+	description string,
+) error {
+	return outbox.CreateReportFollowerNotificationEvents(
+		ctx,
+		s.outboxRepo.WithTX(tx),
+		s.followRepo.WithTX(tx),
+		report,
+		actorID,
+		eventType,
+		title,
+		description,
+	)
 }
 
 func (s *ReportService) CreateReport(ctx context.Context, userID uint, req dto.CreateReportRequest) (*dto.CreateReportResponse, error) {
@@ -479,6 +509,19 @@ func (s *ReportService) CreateReport(ctx context.Context, userID uint, req dto.C
 		if err := s.reportImageRepo.Create(ctx, &reportImages, tx); err != nil {
 			return util.New(500, "REPORT_IMAGE_CREATE_FAILED", "Failed to save report images", err.Error(), nil)
 		}
+
+		if err := s.enqueueReportFollowerNotification(
+			ctx,
+			tx,
+			reportStruct,
+			userID,
+			task.NotificationReportCreated,
+			"New report from someone you follow",
+			fmt.Sprintf("%s published a new report: %s", currentUser.Username, reportStruct.ReportTitle),
+		); err != nil {
+			return fmt.Errorf("create report notification events: %w", err)
+		}
+
 		reportResult = &dto.CreateReportResponse{
 			Report:         reportStruct,
 			ReportLocation: reportLocationStruct,
@@ -626,7 +669,7 @@ func (s *ReportService) DeleteReport(ctx context.Context, userID, reportID uint,
 			}
 		}
 		return nil
-		})
+	})
 	return err
 }
 
@@ -1092,6 +1135,7 @@ func (s *ReportService) VoteToReport(ctx context.Context, userID uint, reportID 
 			}
 			return util.New(500, "REPORT_FETCH_FAILED", "Failed to retrieve report", err.Error(), nil)
 		}
+		previousStatus := report.ReportStatus
 		reportOwnerID = report.UserID
 		existingVote, err := txReportVoteRepo.GetByUserReportID(ctx, userID, reportID)
 		if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
@@ -1156,6 +1200,25 @@ func (s *ReportService) VoteToReport(ctx context.Context, userID uint, reportID 
 		if _, err := txReportRepo.Update(ctx, report); err != nil {
 			return util.New(500, "REPORT_UPDATE_FAILED", "Failed to update report status", err.Error(), nil)
 		}
+		if report.ReportStatus != previousStatus {
+			eventType := task.NotificationReportStatusChanged
+			title := "Report status changed"
+			if report.ReportStatus == model.RESOLVED {
+				eventType = task.NotificationReportResolved
+				title = "Report resolved"
+			}
+			if err := s.enqueueReportFollowerNotification(
+				ctx,
+				tx,
+				*report,
+				userID,
+				eventType,
+				title,
+				fmt.Sprintf("The status of %q changed to %s.", report.ReportTitle, report.ReportStatus),
+			); err != nil {
+				return util.New(500, "NOTIFICATION_OUTBOX_FAILED", "Failed to save report status notification events", err.Error(), nil)
+			}
+		}
 		if report.UserID != userID {
 			voterUser, err = s.userRepo.GetByID(ctx, userID)
 			if err != nil {
@@ -1217,6 +1280,7 @@ func (s *ReportService) UploadProgressReport(ctx context.Context, userID, report
 			}
 			return util.New(500, "REPORT_FETCH_FAILED", "Failed to retrieve report", err.Error(), nil)
 		}
+		previousStatus := report.ReportStatus
 		if report.UserID != userID {
 			return util.New(403, "FORBIDDEN", "You do not have permission to upload progress for this report", "", nil)
 		}
@@ -1254,6 +1318,25 @@ func (s *ReportService) UploadProgressReport(ctx context.Context, userID, report
 		report.LastUpdatedProgressAt = util.Int64PtrOrNil(time.Now().Unix())
 		if _, err := txReportRepo.Update(ctx, report); err != nil {
 			return util.New(500, "REPORT_UPDATE_FAILED", "Failed to update report status", err.Error(), nil)
+		}
+		if report.ReportStatus != previousStatus {
+			eventType := task.NotificationReportStatusChanged
+			title := "Report status changed"
+			if report.ReportStatus == model.RESOLVED {
+				eventType = task.NotificationReportResolved
+				title = "Report resolved"
+			}
+			if err := s.enqueueReportFollowerNotification(
+				ctx,
+				tx,
+				*report,
+				userID,
+				eventType,
+				title,
+				fmt.Sprintf("The status of %q changed to %s.", report.ReportTitle, report.ReportStatus),
+			); err != nil {
+				return util.New(500, "NOTIFICATION_OUTBOX_FAILED", "Failed to save report status notification events", err.Error(), nil)
+			}
 		}
 		response = &dto.UploadProgressReportResponse{
 			ReportID:              newProgress.ReportID,
@@ -1359,40 +1442,63 @@ func (s *ReportService) CreateReportComment(ctx context.Context, userID, reportI
 		return nil, util.New(500, "USER_FETCH_FAILED", "Failed to retrieve user data", err.Error(), nil)
 	}
 
-	if report.UserID != userID {
-		entityID := fmt.Sprintf("%d:%s", reportID, newCommentID)
-		if err := s.tasksService.CreateNotificationTask(
-			report.UserID,
-			"Someone commented on your report",
-			fmt.Sprintf("User %s commented on your report", commenter.Username),
-			util.StrPtrOrNil(entityID),
-			model.EntityTypeComment,
-			model.ReportNotificationCategory,
-			model.NotificationTypeInfo,
-		); err != nil {
-			return nil, util.New(500, "NOTIFICATION_TASK_FAILED", "Failed to create report notification task", err.Error(), nil)
-		}
-
-		if err := s.tasksService.SendReportCommentNotificationTask(*report, *reportCommentCreated, *commenter); err != nil {
-			return nil, util.New(500, "NOTIFICATION_TASK_FAILED", "Failed to create report email notification task", err.Error(), nil)
+	notifyReportOwner := report.UserID != userID
+	var replyUserID uint
+	if parentCommentIDObj != nil {
+		parentComment, err := s.reportCommentRepo.GetByID(ctx, *parentCommentIDObj)
+		if err == nil && parentComment.UserID != userID {
+			replyUserID = parentComment.UserID
 		}
 	}
 
-	if parentCommentIDObj != nil {
-		parentComment, err := s.reportCommentRepo.GetByID(ctx, *parentCommentIDObj)
-		if err == nil && parentComment.UserID != userID && parentComment.UserID != report.UserID {
-			entityID := fmt.Sprintf("%d:%s", reportID, newCommentID)
-			if err := s.tasksService.CreateNotificationTask(
-				parentComment.UserID,
-				"Seseorang membalas komentar Anda",
-				fmt.Sprintf("User %s replied to your comment", commenter.Username),
-				util.StrPtrOrNil(entityID),
-				model.EntityTypeComment,
-				model.ReportNotificationCategory,
-				model.NotificationTypeInfo,
+	entityID := fmt.Sprintf("%d:%s", reportID, newCommentID)
+	err = s.txManager.Transaction(ctx, func(tx *gorm.DB) error {
+		txOutboxRepo := s.outboxRepo.WithTX(tx)
+		if notifyReportOwner && replyUserID != report.UserID {
+			if err := outbox.CreateNotificationEvents(
+				ctx,
+				txOutboxRepo,
+				task.NotificationCommentCreated,
+				[]uint{report.UserID},
+				task.CreateNotificationPayload{
+					Title:       "Someone commented on your report",
+					Description: fmt.Sprintf("User %s commented on your report", commenter.Username),
+					EntityID:    util.StrPtrOrNil(entityID),
+					EntityType:  model.EntityTypeComment,
+					Category:    model.ReportNotificationCategory,
+					Type:        model.NotificationTypeInfo,
+				},
 			); err != nil {
-				return nil, util.New(500, "NOTIFICATION_TASK_FAILED", "Failed to create reply notification task", err.Error(), nil)
+				return err
 			}
+		}
+		if replyUserID != 0 {
+			if err := outbox.CreateNotificationEvents(
+				ctx,
+				txOutboxRepo,
+				task.NotificationCommentReplied,
+				[]uint{replyUserID},
+				task.CreateNotificationPayload{
+					Title:       "Seseorang membalas komentar Anda",
+					Description: fmt.Sprintf("User %s replied to your comment", commenter.Username),
+					EntityID:    util.StrPtrOrNil(entityID),
+					EntityType:  model.EntityTypeComment,
+					Category:    model.ReportNotificationCategory,
+					Type:        model.NotificationTypeInfo,
+				},
+			); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, util.New(500, "NOTIFICATION_OUTBOX_FAILED", "Failed to save comment notification events", err.Error(), nil)
+	}
+
+	if report.UserID != userID {
+		if err := s.tasksService.SendReportCommentNotificationTask(*report, *reportCommentCreated, *commenter); err != nil {
+			return nil, util.New(500, "NOTIFICATION_TASK_FAILED", "Failed to create report email notification task", err.Error(), nil)
 		}
 	}
 

@@ -11,6 +11,8 @@ import (
 	redisRepo "pingspot/internal/infrastructure/redis"
 	"pingspot/internal/logger"
 	"pingspot/internal/model"
+	"pingspot/internal/outbox"
+	sharedRepository "pingspot/internal/repository"
 	"pingspot/internal/task"
 	"pingspot/internal/util"
 	"time"
@@ -26,15 +28,17 @@ type taskHandler struct {
 	notificationRepo notificationRepo.NotificationRepository
 	socialRepo       socialRepo.FollowRepository
 	cacheRepo        redisRepo.CacheRepository
+	outboxRepo       sharedRepository.OutboxRepository
 }
 
-func newTaskHandler(txManager database.TransactionManager, cacheRepo redisRepo.CacheRepository, reportRepo reportRepo.ReportRepository, notificationRepo notificationRepo.NotificationRepository, socialRepo socialRepo.FollowRepository) *taskHandler {
+func newTaskHandler(txManager database.TransactionManager, cacheRepo redisRepo.CacheRepository, reportRepo reportRepo.ReportRepository, notificationRepo notificationRepo.NotificationRepository, socialRepo socialRepo.FollowRepository, outboxRepo sharedRepository.OutboxRepository) *taskHandler {
 	return &taskHandler{
-		txManager: txManager,
+		txManager:        txManager,
 		reportRepo:       reportRepo,
 		notificationRepo: notificationRepo,
 		socialRepo:       socialRepo,
 		cacheRepo:        cacheRepo,
+		outboxRepo:       outboxRepo,
 	}
 }
 
@@ -351,6 +355,8 @@ func (h *taskHandler) autoResolveReportHandler(ctx context.Context, t *asynq.Tas
 
 	err := h.txManager.Transaction(ctx, func(tx *gorm.DB) error {
 		txReportRepo := h.reportRepo.WithTX(tx)
+		txSocialRepo := h.socialRepo.WithTX(tx)
+		txOutboxRepo := h.outboxRepo.WithTX(tx)
 
 		report, err := txReportRepo.GetByID(ctx, payload.ReportID)
 		if err != nil {
@@ -369,6 +375,18 @@ func (h *taskHandler) autoResolveReportHandler(ctx context.Context, t *asynq.Tas
 				report.LastUpdatedBy = model.System
 				if _, err := txReportRepo.Update(ctx, report); err != nil {
 					return fmt.Errorf("failed to update report: %w", err)
+				}
+				if err := outbox.CreateReportFollowerNotificationEvents(
+					ctx,
+					txOutboxRepo,
+					txSocialRepo,
+					*report,
+					0,
+					task.NotificationReportResolved,
+					"Report resolved",
+					fmt.Sprintf("The report %q has been resolved.", report.ReportTitle),
+				); err != nil {
+					return fmt.Errorf("create report resolution notification events: %w", err)
 				}
 				logger.Info("Auto resolve report handler success for", zap.Int("report_id", int(report.ID)))
 			}

@@ -4,9 +4,12 @@ import (
 	"context"
 	"fmt"
 	"pingspot/internal/domain/report_service/repository"
+	socialRepository "pingspot/internal/domain/social_service/repository"
 	"pingspot/internal/infrastructure/database"
 	"pingspot/internal/logger"
 	"pingspot/internal/model"
+	"pingspot/internal/outbox"
+	sharedRepository "pingspot/internal/repository"
 	"pingspot/internal/task"
 	"pingspot/internal/util"
 	"time"
@@ -15,30 +18,34 @@ import (
 )
 
 type cronHandler struct {
-	txManager  database.TransactionManager
+	txManager    database.TransactionManager
 	reportRepo   repository.ReportRepository
 	tasksService task.TaskService
+	followRepo   socialRepository.FollowRepository
+	outboxRepo   sharedRepository.OutboxRepository
 }
 
-func newCronHandler(txManager database.TransactionManager, reportRepo repository.ReportRepository, tasksService task.TaskService) *cronHandler {
+func newCronHandler(txManager database.TransactionManager, reportRepo repository.ReportRepository, tasksService task.TaskService, followRepo socialRepository.FollowRepository, outboxRepo sharedRepository.OutboxRepository) *cronHandler {
 	return &cronHandler{
 		txManager:    txManager,
 		reportRepo:   reportRepo,
 		tasksService: tasksService,
+		followRepo:   followRepo,
+		outboxRepo:   outboxRepo,
 	}
 }
 
 func getAutoResolvedRemainingDay(report model.Report) int {
-    potentiallyResolvedAt := time.Unix(*report.PotentiallyResolvedAt, 0)
-    autoResolveTime := potentiallyResolvedAt.Add(7 * 24 * time.Hour)
-    now := time.Now()
-    remaining := autoResolveTime.Sub(now)
-    if remaining <= 0 {
-        return 0
-    }
+	potentiallyResolvedAt := time.Unix(*report.PotentiallyResolvedAt, 0)
+	autoResolveTime := potentiallyResolvedAt.Add(7 * 24 * time.Hour)
+	now := time.Now()
+	remaining := autoResolveTime.Sub(now)
+	if remaining <= 0 {
+		return 0
+	}
 
-    daysLeft := int(remaining.Hours() / 24)
-    return daysLeft
+	daysLeft := int(remaining.Hours() / 24)
+	return daysLeft
 }
 
 func sendAutoResolvedRemainingDayEmail(to, username, reportTitle, reportLink string, daysRemaining int) error {
@@ -146,7 +153,6 @@ func getAutoResolveRemainingDayEmailTemplate() string {
 </html>`
 }
 
-
 func (h *cronHandler) checkPotentiallyResolvedReport() error {
 	logger.Info("Executing CheckPotentiallyResolvedReport cron job")
 	ctx := context.Background()
@@ -193,9 +199,23 @@ func (h *cronHandler) expireOldReports() error {
 
 				err := h.txManager.Transaction(ctx, func(tx *gorm.DB) error {
 					txReportRepo := h.reportRepo.WithTX(tx)
+					txFollowRepo := h.followRepo.WithTX(tx)
+					txOutboxRepo := h.outboxRepo.WithTX(tx)
 
 					if _, err := txReportRepo.Update(ctx, &report); err != nil {
 						return err
+					}
+					if err := outbox.CreateReportFollowerNotificationEvents(
+						ctx,
+						txOutboxRepo,
+						txFollowRepo,
+						report,
+						0,
+						task.NotificationReportStatusChanged,
+						"Report status changed",
+						fmt.Sprintf("The report %q has expired.", report.ReportTitle),
+					); err != nil {
+						return fmt.Errorf("create report expiration notification events: %w", err)
 					}
 					return nil
 				})
