@@ -49,8 +49,10 @@ func main() {
 
 	redisConfig := config.LoadRedisConfig()
 	if err := redis.InitRedis(redisConfig); err != nil {
-		logger.Error("Failed to initialize Redis", zap.Error(err))
-		panic(fmt.Sprintf("failed to initialize Redis: %v", err))
+		logger.Error(
+			"Redis is unavailable. Redis-dependent features may be temporarily unavailable",
+			zap.Error(err),
+		)
 	}
 
 	if err := config.InitGoogleAuth(); err != nil {
@@ -85,6 +87,7 @@ func main() {
 	outboxRepo := repository.NewOutboxRepository(db)
 	redisAddress := fmt.Sprintf("%s:%s", util.RedisHost(), util.RedisPort())
 	redisClient := asynq.NewClient(asynq.RedisClientOpt{Addr: redisAddress})
+	defer redisClient.Close()
 	
 	tasksService := task.NewTaskService(redisClient)
 
