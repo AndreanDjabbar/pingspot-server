@@ -7,7 +7,7 @@ import (
 	"pingspot/internal/domain/user_service/repository"
 	"pingspot/internal/infrastructure/database"
 	"pingspot/internal/logger"
-	"pingspot/internal/model"
+	userModel "pingspot/internal/domain/user_service/model"
 	"pingspot/internal/util"
 	"strings"
 
@@ -117,7 +117,7 @@ func (s *UserService) SaveProfile(
         }
 		
         if errors.Is(err, gorm.ErrRecordNotFound) {
-            profile = &model.UserProfile{
+            profile = &userModel.UserProfile{
                 UserID:         userID,
                 Bio:            req.Bio,
                 ProfilePicture: req.ProfilePicture,

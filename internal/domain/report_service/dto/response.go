@@ -1,19 +1,19 @@
 package dto
 
 import (
-	"pingspot/internal/model"
+	reportModel "pingspot/internal/domain/report_service/model"
 )
 
 type CreateReportResponse struct {
-	Report         model.Report         `json:"report"`
-	ReportLocation model.ReportLocation `json:"reportLocation"`
-	ReportImages   model.ReportImage    `json:"reportImages"`
+	Report         reportModel.Report         `json:"report"`
+	ReportLocation reportModel.ReportLocation `json:"reportLocation"`
+	ReportImages   reportModel.ReportImage    `json:"reportImages"`
 }
 
 type EditReportResponse struct {
-	Report         model.Report         `json:"report"`
-	ReportLocation model.ReportLocation `json:"reportLocation"`
-	ReportImages   model.ReportImage    `json:"reportImages"`
+	Report         reportModel.Report         `json:"report"`
+	ReportLocation reportModel.ReportLocation `json:"reportLocation"`
+	ReportImages   reportModel.ReportImage    `json:"reportImages"`
 }
 
 type GetReportsResponse struct {
@@ -50,15 +50,15 @@ type UploadProgressReportResponse struct {
 }
 
 type GetVoteReportResponse struct {
-	ID                    uint               `json:"id"`
-	ReportID              uint               `json:"reportID"`
-	ReportStatus          model.ReportStatus `json:"reportStatus"`
-	UserID                uint               `json:"userID"`
-	VoteType              model.ReportStatus `json:"voteType"`
-	CreatedAt             int64              `json:"createdAt"`
-	UpdatedAt             int64              `json:"updatedAt"`
-	LastUpdatedBy         *string            `json:"lastUpdatedBy,omitempty"`
-	LastUpdatedProgressAt *int64             `json:"lastUpdatedProgressAt,omitempty"`
+	ID                    uint                     `json:"id"`
+	ReportID              uint                     `json:"reportID"`
+	ReportStatus          reportModel.ReportStatus `json:"reportStatus"`
+	UserID                uint                     `json:"userID"`
+	VoteType              reportModel.ReportStatus `json:"voteType"`
+	CreatedAt             int64                    `json:"createdAt"`
+	UpdatedAt             int64                    `json:"updatedAt"`
+	LastUpdatedBy         *string                  `json:"lastUpdatedBy,omitempty"`
+	LastUpdatedProgressAt *int64                   `json:"lastUpdatedProgressAt,omitempty"`
 }
 
 type GetProgressReportResponse struct {
@@ -72,16 +72,16 @@ type GetProgressReportResponse struct {
 }
 
 type CreateReportCommentResponse struct {
-	CommentID       string               `json:"commentID"`
-	ReportID        uint                 `json:"reportID"`
-	Mentions        []model.Mention      `json:"mentions,omitempty"`
-	UserID          uint                 `json:"userID"`
-	Content         *string              `json:"content,omitempty"`
-	CreatedAt       int64                `json:"createdAt"`
-	ReplyTo         *model.User          `json:"replyTo,omitempty"`
-	Media           *model.CommentMedia        `json:"media,omitempty"`
-	ThreadRootID    *string              `json:"threadRootID,omitempty"`
-	ParentCommentID *string              `json:"parentCommentID,omitempty"`
+	CommentID       string                    `json:"commentID"`
+	ReportID        uint                      `json:"reportID"`
+	Mentions        []reportModel.Mention     `json:"mentions,omitempty"`
+	UserID          uint                      `json:"userID"`
+	Content         *string                   `json:"content,omitempty"`
+	CreatedAt       int64                     `json:"createdAt"`
+	ReplyTo         *ReportUserDTO            `json:"replyTo,omitempty"`
+	Media           *reportModel.CommentMedia `json:"media,omitempty"`
+	ThreadRootID    *string                   `json:"threadRootID,omitempty"`
+	ParentCommentID *string                   `json:"parentCommentID,omitempty"`
 }
 
 type GetReportCommentsResponse struct {

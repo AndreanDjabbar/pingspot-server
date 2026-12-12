@@ -3,7 +3,7 @@ package repository
 import (
 	"context"
 	"pingspot/internal/domain/social_service/dto"
-	"pingspot/internal/model"
+	"pingspot/internal/domain/social_service/model"
 
 	"gorm.io/gorm"
 )
@@ -15,8 +15,8 @@ type FollowRepository interface {
 	Delete(ctx context.Context, follow *model.Follow) error
 	GetFollowersCount(ctx context.Context, followingID uint, followingType model.FollowingType) (int64, error)
 	GetFollowingCount(ctx context.Context, followerUserID uint, followingType model.FollowingType) (int64, error)
-	GetFollowersByUserID(ctx context.Context, userID uint) ([]*model.User, error)
-	GetFollowingByUserID(ctx context.Context, userID uint) ([]*model.User, error)
+	GetFollowersByUserID(ctx context.Context, userID uint) ([]uint, error)
+	GetFollowingByUserID(ctx context.Context, userID uint) ([]uint, error)
 	GetFollowersByUserIDPaginated(ctx context.Context, userID uint, limit int, cursorID *string) ([]*dto.GetConnectionsRepositoryResponse, error)
 	GetFollowingByUserIDPaginated(ctx context.Context, userID uint, limit int, cursorID *string) ([]*dto.GetConnectionsRepositoryResponse, error)
 }
@@ -80,44 +80,38 @@ func (r *followRepository) GetFollowingCount(ctx context.Context, followerUserID
 	return count, nil
 }
 
-func (r *followRepository) GetFollowersByUserID(ctx context.Context, userID uint) ([]*model.User, error) {
-	var followers []*model.User
-
-    if err := r.db.WithContext(ctx).
-        Model(&model.User{}).
-        Preload("Profile").
-        Joins("JOIN follows ON follows.follower_user_id = users.id").
-        Where("follows.following_id = ? AND follows.following_type = ?", userID, model.FollowingTypeUser).
-        Find(&followers).Error; err != nil {
-        return nil, err
-    }
-
-    return followers, nil
+func (r *followRepository) GetFollowersByUserID(ctx context.Context, userID uint) ([]uint, error) {
+	var followerIDs []uint
+	if err := r.db.WithContext(ctx).
+		Model(&model.Follow{}).
+		Where("following_id = ? AND following_type = ?", userID, model.FollowingTypeUser).
+		Pluck("follower_user_id", &followerIDs).Error; err != nil {
+		return nil, err
+	}
+	return followerIDs, nil
 }
 
-func (r *followRepository) GetFollowingByUserID(ctx context.Context, userID uint) ([]*model.User, error) {
-	var following []*model.User
-
-    if err := r.db.WithContext(ctx).
-        Model(&model.User{}).
-        Preload("Profile").
-        Joins("JOIN follows ON follows.following_id = users.id").
-        Where("follows.follower_user_id = ? AND follows.following_type = ?", userID, model.FollowingTypeUser).
-        Find(&following).Error; err != nil {
-        return nil, err
-    }
-
-    return following, nil
+func (r *followRepository) GetFollowingByUserID(ctx context.Context, userID uint) ([]uint, error) {
+	var followingIDs []uint
+	if err := r.db.WithContext(ctx).
+		Model(&model.Follow{}).
+		Where("follower_user_id = ? AND following_type = ?", userID, model.FollowingTypeUser).
+		Pluck("following_id", &followingIDs).Error; err != nil {
+		return nil, err
+	}
+	return followingIDs, nil
 }
 
 func (r *followRepository) GetFollowersByUserIDPaginated(ctx context.Context, userID uint, limit int, cursorID *string) ([]*dto.GetConnectionsRepositoryResponse, error) {
 	type row struct {
-		model.User
+		UserID          uint
+		Username        string
+		FullName        string
 		ProfilePicture  *string
-		FollowID       uint
-		FollowerUserID uint
-		FollowingID    uint
-		FollowingType  model.FollowingType
+		FollowID        uint
+		FollowerUserID  uint
+		FollowingID     uint
+		FollowingType   model.FollowingType
 		FollowCreatedAt int64
 	}
 
@@ -125,7 +119,9 @@ func (r *followRepository) GetFollowersByUserIDPaginated(ctx context.Context, us
 
 	query := r.db.WithContext(ctx).
 		Table("follows").
-		Select(`users.*, 
+		Select(`users.id as user_id,
+			users.username,
+			users.full_name,
 			user_profiles.profile_picture,
 			follows.id as follow_id, 
 			follows.follower_user_id, 
@@ -148,10 +144,11 @@ func (r *followRepository) GetFollowersByUserIDPaginated(ctx context.Context, us
 
 	items := make([]*dto.GetConnectionsRepositoryResponse, 0, len(rows))
 	for _, rr := range rows {
-		u := rr.User
-		u.Profile.ProfilePicture = rr.ProfilePicture
 		items = append(items, &dto.GetConnectionsRepositoryResponse{
-			User: &u,
+			UserID:         rr.UserID,
+			Username:       rr.Username,
+			FullName:       rr.FullName,
+			ProfilePicture: rr.ProfilePicture,
 			Follow: &model.Follow{
 				ID:             rr.FollowID,
 				FollowerUserID: rr.FollowerUserID,
@@ -167,12 +164,14 @@ func (r *followRepository) GetFollowersByUserIDPaginated(ctx context.Context, us
 
 func (r *followRepository) GetFollowingByUserIDPaginated(ctx context.Context, userID uint, limit int, cursorID *string) ([]*dto.GetConnectionsRepositoryResponse, error) {
 	type row struct {
-		model.User
+		UserID          uint
+		Username        string
+		FullName        string
 		ProfilePicture  *string
-		FollowID       uint
-		FollowerUserID uint
-		FollowingID    uint
-		FollowingType  model.FollowingType
+		FollowID        uint
+		FollowerUserID  uint
+		FollowingID     uint
+		FollowingType   model.FollowingType
 		FollowCreatedAt int64
 	}
 
@@ -180,7 +179,9 @@ func (r *followRepository) GetFollowingByUserIDPaginated(ctx context.Context, us
 
 	query := r.db.WithContext(ctx).
 		Table("follows").
-		Select(`users.*, 
+		Select(`users.id as user_id,
+			users.username,
+			users.full_name,
 			user_profiles.profile_picture,
 			follows.id as follow_id, 
 			follows.follower_user_id, 
@@ -203,10 +204,11 @@ func (r *followRepository) GetFollowingByUserIDPaginated(ctx context.Context, us
 
 	items := make([]*dto.GetConnectionsRepositoryResponse, 0, len(rows))
 	for _, rr := range rows {
-		u := rr.User
-		u.Profile.ProfilePicture = rr.ProfilePicture
 		items = append(items, &dto.GetConnectionsRepositoryResponse{
-			User: &u,
+			UserID:         rr.UserID,
+			Username:       rr.Username,
+			FullName:       rr.FullName,
+			ProfilePicture: rr.ProfilePicture,
 			Follow: &model.Follow{
 				ID:             rr.FollowID,
 				FollowerUserID: rr.FollowerUserID,

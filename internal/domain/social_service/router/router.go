@@ -7,7 +7,8 @@ import (
 	userRepository "pingspot/internal/domain/user_service/repository"
 	"pingspot/internal/infrastructure/database"
 	"pingspot/internal/middleware"
-	idempotentRepository "pingspot/internal/repository"
+	idempotentRepository "pingspot/internal/infrastructure/idempotency/repository"
+	outboxRepository "pingspot/internal/infrastructure/outbox/repository"
 	"time"
 
 	"github.com/gofiber/fiber/v2"
@@ -18,7 +19,7 @@ func RegisterSocialRoutes(app *fiber.App) {
 	userRepo := userRepository.NewUserRepository(db)
 	followRepo := socialRepository.NewFollowRepository(db)
 	idempotencyRepo := idempotentRepository.NewIdempotencyRepository(db)
-	outboxRepo := idempotentRepository.NewOutboxRepository(db)
+	outboxRepo := outboxRepository.NewOutboxRepository(db)
 	transactionManager := database.NewTransactionManager(db)
 
 	socialService := service.NewSocialService(transactionManager, followRepo, userRepo, outboxRepo)

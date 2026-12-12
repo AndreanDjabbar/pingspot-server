@@ -1,7 +1,7 @@
 package dto
 
 import (
-	"pingspot/internal/model"
+	reportModel "pingspot/internal/domain/report_service/model"
 )
 
 type TotalReportCount struct {
@@ -45,7 +45,7 @@ type Report struct {
 	TotalVotes                 int64                       `json:"totalVotes"`
 	IsLikedByCurrentUser       bool                        `json:"isLikedByCurrentUser"`
 	IsDislikedByCurrentUser    bool                        `json:"isDislikedByCurrentUser"`
-	ReportSaved                 *ReportSaved                 `json:"reportSaved,omitempty"`
+	ReportSaved                *ReportSaved                `json:"reportSaved,omitempty"`
 	ReportReactions            []ReactReportResponse       `json:"reportReactions"`
 	ReportProgress             []GetProgressReportResponse `json:"reportProgress"`
 	ReportVotes                []GetVoteReportResponse     `json:"reportVotes,omitempty"`
@@ -91,65 +91,82 @@ type ReportImage struct {
 	Image5URL *string `json:"image5URL"`
 }
 
+type ReportUserDTO struct {
+	ID                         uint              `json:"id"`
+	Username                   string            `json:"username"`
+	Email                      string            `json:"email"`
+	FullName                   string            `json:"fullName"`
+	Profile                    ReportUserProfile `json:"profile"`
+	IsDefaultUsername          bool              `json:"isDefaultUsername"`
+	IsDisableEmailNotification bool              `json:"isDisableEmailNotification"`
+}
+
+type ReportUserProfile struct {
+	Bio            *string `json:"bio,omitempty"`
+	ProfilePicture *string `json:"profilePicture,omitempty"`
+	Gender         *string `json:"gender,omitempty"`
+	Birthday       *string `json:"birthday,omitempty"`
+}
+
 type CommentUserInformation struct {
-    UserID         uint    `json:"userId"`
-    Bio            *string `json:"bio,omitempty"`
-    ProfilePicture *string `json:"profilePicture,omitempty" `
-    Gender         *string `json:"gender,omitempty"`
-    Birthday       *string `json:"birthday,omitempty"`
-	Username                   string      `json:"username"`
-    Email                      string      `json:"email"`
-    FullName                   string      `json:"fullName"`
-    IsDefaultUsername          bool        `json:"isDefaultUsername"`
-    IsDisableEmailNotification bool        `json:"isDisableEmailNotification"`
+	UserID                     uint    `json:"userId"`
+	Bio                        *string `json:"bio,omitempty"`
+	ProfilePicture             *string `json:"profilePicture,omitempty" `
+	Gender                     *string `json:"gender,omitempty"`
+	Birthday                   *string `json:"birthday,omitempty"`
+	Username                   string  `json:"username"`
+	Email                      string  `json:"email"`
+	FullName                   string  `json:"fullName"`
+	IsDefaultUsername          bool    `json:"isDefaultUsername"`
+	IsDisableEmailNotification bool    `json:"isDisableEmailNotification"`
 }
 
 type Comment struct {
-	CommentID       string                `json:"commentID"`
-	ReportID        uint                  `json:"reportID"`
-	UserInformation *CommentUserInformation `json:"userInformation"`
-	Content         *string               `json:"content,omitempty"`
-	Media           *model.CommentMedia       `json:"media,omitempty"`
-	Mentions        []model.Mention             `json:"mentions,omitempty"`
-	ReplyTo         *model.User   `json:"replyTo,omitempty"`
-	ThreadRootID    *string               `json:"threadRootID,omitempty"`
-	ParentCommentID *string               `json:"parentCommentID,omitempty"`
-	TotalReplies    int64                 `json:"totalReplies"`
-	CreatedAt       int64                 `json:"createdAt"`
-	UpdatedAt       *int64                `json:"updatedAt,omitempty"`
+	CommentID       string                    `json:"commentID"`
+	ReportID        uint                      `json:"reportID"`
+	UserInformation *CommentUserInformation   `json:"userInformation"`
+	Content         *string                   `json:"content,omitempty"`
+	Media           *reportModel.CommentMedia `json:"media,omitempty"`
+	Mentions        []reportModel.Mention     `json:"mentions,omitempty"`
+	ReplyTo         *ReportUserDTO            `json:"replyTo,omitempty"`
+	ThreadRootID    *string                   `json:"threadRootID,omitempty"`
+	ParentCommentID *string                   `json:"parentCommentID,omitempty"`
+	TotalReplies    int64                     `json:"totalReplies"`
+	CreatedAt       int64                     `json:"createdAt"`
+	UpdatedAt       *int64                    `json:"updatedAt,omitempty"`
 }
 
 type CommentReply struct {
-	CommentID       string                `json:"commentID"`
-	ReportID        uint                  `json:"reportID"`
+	CommentID       string                    `json:"commentID"`
+	ReportID        uint                      `json:"reportID"`
 	UserInformation *CommentUserInformation   `json:"userInformation"`
-	Content         *string               `json:"content,omitempty"`
-	Media           *model.CommentMedia       `json:"media,omitempty"`
-	Mentions        []model.Mention             `json:"mentions,omitempty"`
-	ReplyTo         *model.User   `json:"replyTo,omitempty"`
-	ThreadRootID    *string               `json:"threadRootID"`
-	ParentCommentID *string               `json:"parentCommentID"`
-	CreatedAt       int64                 `json:"createdAt"`
-	UpdatedAt       *int64                `json:"updatedAt,omitempty"`
+	Content         *string                   `json:"content,omitempty"`
+	Media           *reportModel.CommentMedia `json:"media,omitempty"`
+	Mentions        []reportModel.Mention     `json:"mentions,omitempty"`
+	ReplyTo         *ReportUserDTO            `json:"replyTo,omitempty"`
+	ThreadRootID    *string                   `json:"threadRootID"`
+	ParentCommentID *string                   `json:"parentCommentID"`
+	CreatedAt       int64                     `json:"createdAt"`
+	UpdatedAt       *int64                    `json:"updatedAt,omitempty"`
 }
 
 type GetSavedReports struct {
-	ReportSavedID uint `json:"reportSavedID"`
-	ReportID uint `json:"reportID"`
-	UserID   uint `json:"userID"`
-	UserName string `json:"userName"`
-	FullName string `json:"fullName"`
-	ProfilePicture	*string `json:"profilePicture"`
-	ReportTitle string `json:"reportTitle"`
-	ReportType string `json:"reportType"`
-	ReportDescription string `json:"reportDescription"`
-	ReportStatus string `json:"reportStatus"`
-	ReportLatitude float64 `json:"reportLatitude"`
-	ReportLongitude float64 `json:"reportLongitude"`
-	ReportMapZoom int `json:"reportMapZoom"`
-	ReportCountry string `json:"reportCountry"`
-	ReportCountryCode string `json:"reportCountryCode"`
-	ReportState string `json:"reportState"`
+	ReportSavedID     uint    `json:"reportSavedID"`
+	ReportID          uint    `json:"reportID"`
+	UserID            uint    `json:"userID"`
+	UserName          string  `json:"userName"`
+	FullName          string  `json:"fullName"`
+	ProfilePicture    *string `json:"profilePicture"`
+	ReportTitle       string  `json:"reportTitle"`
+	ReportType        string  `json:"reportType"`
+	ReportDescription string  `json:"reportDescription"`
+	ReportStatus      string  `json:"reportStatus"`
+	ReportLatitude    float64 `json:"reportLatitude"`
+	ReportLongitude   float64 `json:"reportLongitude"`
+	ReportMapZoom     int     `json:"reportMapZoom"`
+	ReportCountry     string  `json:"reportCountry"`
+	ReportCountryCode string  `json:"reportCountryCode"`
+	ReportState       string  `json:"reportState"`
 }
 
 type ReportSaved struct {
@@ -159,12 +176,12 @@ type ReportSaved struct {
 }
 
 type ReportsSearch struct {
-	ID		  uint    `json:"id"`
-	ReportTitle   string  `json:"reportTitle"`
-	ReportType    string  `json:"reportType"`
-	ReportDescription   string  `json:"reportDescription"`
-	ReportHasProgress	bool	`json:"hasProgress"`
-	ReportStatus  string  `json:"reportStatus"`
-	CreatedAt     int64  `json:"reportCreatedAt"`
-	UpdatedAt     int64  `json:"reportUpdatedAt"`
+	ID                uint   `json:"id"`
+	ReportTitle       string `json:"reportTitle"`
+	ReportType        string `json:"reportType"`
+	ReportDescription string `json:"reportDescription"`
+	ReportHasProgress bool   `json:"hasProgress"`
+	ReportStatus      string `json:"reportStatus"`
+	CreatedAt         int64  `json:"reportCreatedAt"`
+	UpdatedAt         int64  `json:"reportUpdatedAt"`
 }

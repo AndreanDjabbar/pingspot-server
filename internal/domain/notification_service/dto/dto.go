@@ -1,5 +1,7 @@
 package dto
 
+import notificationModel "pingspot/internal/domain/notification_service/model"
+
 type Notification struct {
 	ID          uint   `json:"id"`
 	UserID      uint   `json:"userID"`
@@ -12,4 +14,14 @@ type Notification struct {
 	CreatedAt   int64  `json:"createdAt"`
 	EntityID   *string `json:"entityID,omitempty"`
 	EntityType *string `json:"entityType,omitempty"`
+}
+
+type CreateNotification struct {
+    UserID      uint
+    Title       string
+    Description string
+    EntityID    *string
+    EntityType  notificationModel.EntityType
+    Category    notificationModel.NotificationCategory
+    Type        notificationModel.NotificationType
 }

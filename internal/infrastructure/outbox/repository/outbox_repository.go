@@ -2,16 +2,17 @@ package repository
 
 import (
 	"context"
-	"pingspot/internal/model"
+	outboxModel "pingspot/internal/infrastructure/outbox/model"
 	"time"
+
 	"gorm.io/gorm"
 )
 
 type OutboxRepository interface {
 	WithTX(tx *gorm.DB) OutboxRepository
 	
-    Create(ctx context.Context, event *model.OutboxEvent) error
-    ClaimPending(ctx context.Context, limit int) ([]model.OutboxEvent, error)
+    Create(ctx context.Context, event *outboxModel.OutboxEvent) error
+    ClaimPending(ctx context.Context, limit int) ([]outboxModel.OutboxEvent, error)
     MarkPublished(ctx context.Context, eventID uint64) error
     MarkFailed(ctx context.Context, eventID uint64, message string, retryAt time.Time) error
     MarkDead(ctx context.Context, eventID uint64, message string) error
@@ -31,7 +32,7 @@ func (r *outboxRepository) WithTX(tx *gorm.DB) OutboxRepository {
 
 func (r *outboxRepository) Create(
     ctx context.Context,
-    event *model.OutboxEvent,
+    event *outboxModel.OutboxEvent,
 ) error {
     return r.db.WithContext(ctx).Create(event).Error
 }
@@ -39,8 +40,8 @@ func (r *outboxRepository) Create(
 func (r *outboxRepository) ClaimPending(
     ctx context.Context,
     limit int,
-) ([]model.OutboxEvent, error) {
-    var events []model.OutboxEvent
+) ([]outboxModel.OutboxEvent, error) {
+    var events []outboxModel.OutboxEvent
 
     err := r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
         now := time.Now()
@@ -60,9 +61,9 @@ func (r *outboxRepository) ClaimPending(
             LIMIT ?
             FOR UPDATE SKIP LOCKED
         `,
-            model.OutboxStatusPending,
+            outboxModel.OutboxStatusPending,
             now,
-            model.OutboxStatusProcessing,
+            outboxModel.OutboxStatusProcessing,
             now,
             limit,
         ).Scan(&events).Error; err != nil {
@@ -78,10 +79,10 @@ func (r *outboxRepository) ClaimPending(
             ids = append(ids, event.ID)
         }
 
-        return tx.Model(&model.OutboxEvent{}).
+        return tx.Model(&outboxModel.OutboxEvent{}).
             Where("id IN ?", ids).
             Updates(map[string]any{
-                "status":       model.OutboxStatusProcessing,
+                "status":       outboxModel.OutboxStatusProcessing,
                 "locked_until": lockedUntil,
                 "attempts":     gorm.Expr("attempts + 1"),
             }).Error
@@ -97,10 +98,10 @@ func (r *outboxRepository) MarkPublished(
     now := time.Now()
 
     return r.db.WithContext(ctx).
-        Model(&model.OutboxEvent{}).
-        Where("id = ? AND status = ?", eventID, model.OutboxStatusProcessing).
+        Model(&outboxModel.OutboxEvent{}).
+        Where("id = ? AND status = ?", eventID, outboxModel.OutboxStatusProcessing).
         Updates(map[string]any{
-            "status":       model.OutboxStatusPublished,
+            "status":       outboxModel.OutboxStatusPublished,
             "published_at": now,
             "locked_until": nil,
             "last_error":   nil,
@@ -114,10 +115,10 @@ func (r *outboxRepository) MarkFailed(
     retryAt time.Time,
 ) error {
     return r.db.WithContext(ctx).
-        Model(&model.OutboxEvent{}).
-        Where("id = ? AND status = ?", eventID, model.OutboxStatusProcessing).
+        Model(&outboxModel.OutboxEvent{}).
+        Where("id = ? AND status = ?", eventID, outboxModel.OutboxStatusProcessing).
         Updates(map[string]any{
-            "status":       model.OutboxStatusPending,
+            "status":       outboxModel.OutboxStatusPending,
             "available_at": retryAt,
             "locked_until": nil,
             "last_error":   message,
@@ -130,10 +131,10 @@ func (r *outboxRepository) MarkDead(
     message string,
 ) error {
     return r.db.WithContext(ctx).
-        Model(&model.OutboxEvent{}).
-        Where("id = ? AND status = ?", eventID, model.OutboxStatusProcessing).
+        Model(&outboxModel.OutboxEvent{}).
+        Where("id = ? AND status = ?", eventID, outboxModel.OutboxStatusProcessing).
         Updates(map[string]any{
-            "status":       model.OutboxStatusDead,
+            "status":       outboxModel.OutboxStatusDead,
             "locked_until": nil,
             "last_error":   message,
         }).Error

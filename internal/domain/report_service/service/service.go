@@ -4,15 +4,16 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	notificationModel "pingspot/internal/domain/notification_service/model"
 	"pingspot/internal/domain/report_service/dto"
+	reportModel "pingspot/internal/domain/report_service/model"
 	reportRepository "pingspot/internal/domain/report_service/repository"
 	socialRepository "pingspot/internal/domain/social_service/repository"
 	userRepository "pingspot/internal/domain/user_service/repository"
 	"pingspot/internal/infrastructure/database"
+	outboxRepository "pingspot/internal/infrastructure/outbox/repository"
+	outbox "pingspot/internal/infrastructure/outbox/service"
 	"pingspot/internal/logger"
-	"pingspot/internal/model"
-	"pingspot/internal/outbox"
-	"pingspot/internal/repository"
 	"pingspot/internal/task"
 	"pingspot/internal/util"
 	"regexp"
@@ -37,16 +38,16 @@ func getMajorityVote(resolvedVote, onProgressVote int64) *string {
 	return nil
 }
 
-func getVoteTypeOrder(voteCount map[model.ReportStatus]int64) []struct {
-	Type  model.ReportStatus
+func getVoteTypeOrder(voteCount map[reportModel.ReportStatus]int64) []struct {
+	Type  reportModel.ReportStatus
 	Count int
 } {
 	votes := []struct {
-		Type  model.ReportStatus
+		Type  reportModel.ReportStatus
 		Count int
 	}{
-		{model.RESOLVED, int(voteCount[model.RESOLVED])},
-		{model.ON_PROGRESS, int(voteCount[model.ON_PROGRESS])},
+		{reportModel.RESOLVED, int(voteCount[reportModel.RESOLVED])},
+		{reportModel.ON_PROGRESS, int(voteCount[reportModel.ON_PROGRESS])},
 	}
 
 	sort.Slice(votes, func(i, j int) bool {
@@ -198,7 +199,24 @@ func getProgressReminderEmailTemplate() string {
 </html>`
 }
 
-func convertToDTO(c *model.ReportComment, u *model.User) *dto.Comment {
+func reportUserDTO(
+	id uint,
+	username, email, fullName string,
+	profile dto.ReportUserProfile,
+	isDefaultUsername, isDisableEmailNotification bool,
+) *dto.ReportUserDTO {
+	return &dto.ReportUserDTO{
+		ID:                         id,
+		Username:                   username,
+		Email:                      email,
+		FullName:                   fullName,
+		Profile:                    profile,
+		IsDefaultUsername:          isDefaultUsername,
+		IsDisableEmailNotification: isDisableEmailNotification,
+	}
+}
+
+func convertToDTO(c *reportModel.ReportComment, u *dto.ReportUserDTO) *dto.Comment {
 	comment := &dto.Comment{
 		CommentID: c.ID.Hex(),
 		ReportID:  c.ReportID,
@@ -242,9 +260,9 @@ func convertToDTO(c *model.ReportComment, u *model.User) *dto.Comment {
 	}
 
 	if c.Media != nil {
-		comment.Media = &model.CommentMedia{
+		comment.Media = &reportModel.CommentMedia{
 			URL:    c.Media.URL,
-			Type:   model.CommentMediaType(c.Media.Type),
+			Type:   reportModel.CommentMediaType(c.Media.Type),
 			Width:  c.Media.Width,
 			Height: c.Media.Height,
 		}
@@ -252,7 +270,7 @@ func convertToDTO(c *model.ReportComment, u *model.User) *dto.Comment {
 	return comment
 }
 
-func convertToReplyDTO(c *model.ReportComment, u *model.User, mentions []model.Mention) *dto.CommentReply {
+func convertToReplyDTO(c *reportModel.ReportComment, u *dto.ReportUserDTO, mentions []reportModel.Mention) *dto.CommentReply {
 	reply := &dto.CommentReply{
 		CommentID: c.ID.Hex(),
 		ReportID:  c.ReportID,
@@ -295,9 +313,9 @@ func convertToReplyDTO(c *model.ReportComment, u *model.User, mentions []model.M
 	}
 
 	if c.Media != nil {
-		reply.Media = &model.CommentMedia{
+		reply.Media = &reportModel.CommentMedia{
 			URL:    c.Media.URL,
-			Type:   model.CommentMediaType(c.Media.Type),
+			Type:   reportModel.CommentMediaType(c.Media.Type),
 			Width:  c.Media.Width,
 			Height: c.Media.Height,
 		}
@@ -305,7 +323,7 @@ func convertToReplyDTO(c *model.ReportComment, u *model.User, mentions []model.M
 	return reply
 }
 
-func convertRootCommentsToDTO(comments []*model.ReportComment, users map[uint]*model.User, replyCounts map[string]int64, mentionsMap map[string][]model.Mention) []*dto.Comment {
+func convertRootCommentsToDTO(comments []*reportModel.ReportComment, users map[uint]*dto.ReportUserDTO, replyCounts map[string]int64, mentionsMap map[string][]reportModel.Mention) []*dto.Comment {
 	rootComments := make([]*dto.Comment, 0)
 
 	for _, comment := range comments {
@@ -331,7 +349,7 @@ func convertRootCommentsToDTO(comments []*model.ReportComment, users map[uint]*m
 	return rootComments
 }
 
-func convertRepliesToDTO(comments []*model.ReportComment, users map[uint]*model.User, parentsComment map[string]*model.ReportComment, commentMentionsMap map[string][]uint) []*dto.CommentReply {
+func convertRepliesToDTO(comments []*reportModel.ReportComment, users map[uint]*dto.ReportUserDTO, parentsComment map[string]*reportModel.ReportComment, commentMentionsMap map[string][]uint) []*dto.CommentReply {
 	replies := make([]*dto.CommentReply, 0, len(comments))
 
 	for _, comment := range comments {
@@ -340,10 +358,10 @@ func convertRepliesToDTO(comments []*model.ReportComment, users map[uint]*model.
 			continue
 		}
 
-		mentions := make([]model.Mention, 0)
+		mentions := make([]reportModel.Mention, 0)
 		for _, mentionID := range commentMentionsMap[comment.ID.Hex()] {
 			if user, exists := users[mentionID]; exists {
-				mentions = append(mentions, model.Mention{
+				mentions = append(mentions, reportModel.Mention{
 					UserID:   user.ID,
 					Username: user.Username,
 				})
@@ -386,7 +404,7 @@ type ReportService struct {
 	reportCommentRepo  reportRepository.ReportCommentRepository
 	reportSavedRepo    reportRepository.ReportSavedRepository
 	followRepo         socialRepository.FollowRepository
-	outboxRepo         repository.OutboxRepository
+	outboxRepo         outboxRepository.OutboxRepository
 }
 
 func NewreportService(
@@ -403,7 +421,7 @@ func NewreportService(
 	reportCommentRepo reportRepository.ReportCommentRepository,
 	reportSavedRepo reportRepository.ReportSavedRepository,
 	followRepo socialRepository.FollowRepository,
-	outboxRepo repository.OutboxRepository,
+	outboxRepo outboxRepository.OutboxRepository,
 ) *ReportService {
 	return &ReportService{
 		txManager:          txManager,
@@ -426,7 +444,7 @@ func NewreportService(
 func (s *ReportService) enqueueReportFollowerNotification(
 	ctx context.Context,
 	tx *gorm.DB,
-	report model.Report,
+	report reportModel.Report,
 	actorID uint,
 	eventType string,
 	title string,
@@ -453,20 +471,25 @@ func (s *ReportService) CreateReport(ctx context.Context, userID uint, req dto.C
 	)
 
 	var reportResult *dto.CreateReportResponse
-	var currentUser *model.User
+	var currentUser *dto.ReportUserDTO
 	err := s.txManager.Transaction(ctx, func(tx *gorm.DB) error {
 		var err error
-		currentUser, err = s.userRepo.GetByID(ctx, userID)
+		user, err := s.userRepo.GetByID(ctx, userID)
 		if err != nil {
 			return util.New(500, "USER_GET_FAILED", "Failed to retrieve user information", err.Error(), nil)
 		}
+		currentUser = reportUserDTO(
+			user.ID, user.Username, user.Email, user.FullName,
+			dto.ReportUserProfile{Bio: user.Profile.Bio, ProfilePicture: user.Profile.ProfilePicture, Gender: user.Profile.Gender, Birthday: user.Profile.Birthday},
+			user.IsDefaultUsername, user.IsDisableEmailNotification,
+		)
 
-		reportStruct := model.Report{
+		reportStruct := reportModel.Report{
 			UserID:            userID,
 			ReportTitle:       req.ReportTitle,
 			HasProgress:       req.HasProgress,
-			ReportStatus:      model.WAITING,
-			ReportType:        model.ReportType(req.ReportType),
+			ReportStatus:      reportModel.WAITING,
+			ReportType:        reportModel.ReportType(req.ReportType),
 			ReportDescription: req.ReportDescription,
 			CreatedAt:         time.Now().Unix(),
 			UpdatedAt:         time.Now().Unix(),
@@ -475,7 +498,7 @@ func (s *ReportService) CreateReport(ctx context.Context, userID uint, req dto.C
 			return util.New(500, "REPORT_CREATE_FAILED", "Failed to create report", err.Error(), nil)
 		}
 
-		reportLocationStruct := model.ReportLocation{
+		reportLocationStruct := reportModel.ReportLocation{
 			ReportID:       reportStruct.ID,
 			Latitude:       req.Latitude,
 			Longitude:      req.Longitude,
@@ -498,7 +521,7 @@ func (s *ReportService) CreateReport(ctx context.Context, userID uint, req dto.C
 			return util.New(500, "REPORT_LOCATION_CREATE_FAILED", "Failed to save report location", err.Error(), nil)
 		}
 
-		reportImages := model.ReportImage{
+		reportImages := reportModel.ReportImage{
 			Image1URL: req.Image1URL,
 			Image2URL: req.Image2URL,
 			Image3URL: req.Image3URL,
@@ -533,7 +556,14 @@ func (s *ReportService) CreateReport(ctx context.Context, userID uint, req dto.C
 		return nil, err
 	}
 
-	if err := s.tasksService.SendFollowerReportNotificationTask(reportResult.Report, *currentUser); err != nil {
+	if err := s.tasksService.SendFollowerReportNotificationTask(task.SendFollowerReportNotificationPayload{
+		Report: task.ReportNotificationData{
+			ID:          reportResult.Report.ID,
+			UserID:      reportResult.Report.UserID,
+			ReportTitle: reportResult.Report.ReportTitle,
+		},
+		UserID: currentUser.ID,
+	}); err != nil {
 		return nil, util.New(500, "AUTO_RESOLVE_TASK_FAILED", "Failed to create automatic resolution task", err.Error(), nil)
 	}
 
@@ -564,7 +594,7 @@ func (s *ReportService) EditReport(ctx context.Context, userID, reportID uint, r
 			return util.New(403, "FORBIDDEN", "You do not have permission to upload progress for this report", "", nil)
 		}
 
-		if existingReport.ReportStatus == model.RESOLVED {
+		if existingReport.ReportStatus == reportModel.RESOLVED {
 			return util.New(400, "REPORT_ALREADY_RESOLVED", "The report is complete and can no longer be edited", "", nil)
 		}
 
@@ -572,10 +602,10 @@ func (s *ReportService) EditReport(ctx context.Context, userID, reportID uint, r
 		existingReportImages := existingReport.ReportImages
 
 		switch existingReport.ReportStatus {
-		case model.WAITING:
+		case reportModel.WAITING:
 			existingReport.ReportTitle = req.ReportTitle
 			existingReport.HasProgress = req.HasProgress
-			existingReport.ReportType = model.ReportType(req.ReportType)
+			existingReport.ReportType = reportModel.ReportType(req.ReportType)
 			existingReport.ReportDescription = req.ReportDescription
 
 			existingReportLocation.Latitude = req.Latitude
@@ -601,7 +631,7 @@ func (s *ReportService) EditReport(ctx context.Context, userID, reportID uint, r
 			existingReportImages.Image4URL = req.Image4URL
 			existingReportImages.Image5URL = req.Image5URL
 
-		case model.ON_PROGRESS, model.WAITING_CONFIRMATION, model.EXPIRED:
+		case reportModel.ON_PROGRESS, reportModel.WAITING_CONFIRMATION, reportModel.EXPIRED:
 			existingReport.ReportDescription = req.ReportDescription
 
 			existingReportLocation.MapZoom = req.MapZoom
@@ -692,6 +722,16 @@ func (s *ReportService) GetAllReport(ctx context.Context, userID, cursorID, repo
 	var fullReports []dto.Report
 
 	for _, report := range *reports {
+		reportOwnerModel, err := s.userRepo.GetByID(ctx, report.UserID)
+		if err != nil {
+			return nil, util.New(500, "USER_FETCH_FAILED", "Failed to retrieve report owner", err.Error(), nil)
+		}
+		reportOwner := reportUserDTO(
+			reportOwnerModel.ID, reportOwnerModel.Username, reportOwnerModel.Email, reportOwnerModel.FullName,
+			dto.ReportUserProfile{Bio: reportOwnerModel.Profile.Bio, ProfilePicture: reportOwnerModel.Profile.ProfilePicture, Gender: reportOwnerModel.Profile.Gender, Birthday: reportOwnerModel.Profile.Birthday},
+			reportOwnerModel.IsDefaultUsername, reportOwnerModel.IsDisableEmailNotification,
+		)
+
 		likeReactionCount, err := s.reportReactionRepo.GetLikeReactionCount(ctx, report.ID)
 		if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
 			return nil, util.New(500, "REACTION_COUNT_FAILED", "Failed to retrieve like reactions", err.Error(), nil)
@@ -725,9 +765,9 @@ func (s *ReportService) GetAllReport(ctx context.Context, userID, cursorID, repo
 			ReportDescription: report.ReportDescription,
 			ReportCreatedAt:   report.CreatedAt,
 			UserID:            report.UserID,
-			UserName:          report.User.Username,
-			FullName:          report.User.FullName,
-			ProfilePicture:    report.User.Profile.ProfilePicture,
+			UserName:          reportOwner.Username,
+			FullName:          reportOwner.FullName,
+			ProfilePicture:    reportOwner.Profile.ProfilePicture,
 			ReportSaved: &dto.ReportSaved{
 				UserID:   userID,
 				ReportID: report.ID,
@@ -774,10 +814,10 @@ func (s *ReportService) GetAllReport(ctx context.Context, userID, cursorID, repo
 						UpdatedAt:    reaction.UpdatedAt,
 					})
 					if reaction.UserID == userID {
-						if reaction.Type == model.Like {
+						if reaction.Type == reportModel.Like {
 							isLikedByCurrentUser = true
 						}
-						if reaction.Type == model.Dislike {
+						if reaction.Type == reportModel.Dislike {
 							isDislikedByCurrentUser = true
 						}
 					}
@@ -817,10 +857,10 @@ func (s *ReportService) GetAllReport(ctx context.Context, userID, cursorID, repo
 						UpdatedAt: vote.UpdatedAt,
 					})
 					if vote.UserID == userID {
-						if vote.VoteType == model.RESOLVED {
+						if vote.VoteType == reportModel.RESOLVED {
 							isResolvedByCurrentUser = true
 						}
-						if vote.VoteType == model.ON_PROGRESS {
+						if vote.VoteType == reportModel.ON_PROGRESS {
 							isOnProgressByCurrentUser = true
 						}
 					}
@@ -852,6 +892,15 @@ func (s *ReportService) GetReportByID(ctx context.Context, userID, reportID uint
 		}
 		return nil, util.New(500, "REPORT_FETCH_FAILED", "Failed to retrieve report", err.Error(), nil)
 	}
+	reportOwnerModel, err := s.userRepo.GetByID(ctx, report.UserID)
+	if err != nil {
+		return nil, util.New(500, "USER_FETCH_FAILED", "Failed to retrieve report owner", err.Error(), nil)
+	}
+	reportOwner := reportUserDTO(
+		reportOwnerModel.ID, reportOwnerModel.Username, reportOwnerModel.Email, reportOwnerModel.FullName,
+		dto.ReportUserProfile{Bio: reportOwnerModel.Profile.Bio, ProfilePicture: reportOwnerModel.Profile.ProfilePicture, Gender: reportOwnerModel.Profile.Gender, Birthday: reportOwnerModel.Profile.Birthday},
+		reportOwnerModel.IsDefaultUsername, reportOwnerModel.IsDisableEmailNotification,
+	)
 	var isLikedByCurrentUser, isDislikedByCurrentUser, isResolvedByCurrentUser, isOnProgressByCurrentUser bool
 	likeReactionCount, err := s.reportReactionRepo.GetLikeReactionCount(ctx, report.ID)
 	if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
@@ -882,9 +931,9 @@ func (s *ReportService) GetReportByID(ctx context.Context, userID, reportID uint
 		ReportDescription: report.ReportDescription,
 		ReportCreatedAt:   report.CreatedAt,
 		UserID:            report.UserID,
-		UserName:          report.User.Username,
-		FullName:          report.User.FullName,
-		ProfilePicture:    report.User.Profile.ProfilePicture,
+		UserName:          reportOwner.Username,
+		FullName:          reportOwner.FullName,
+		ProfilePicture:    reportOwner.Profile.ProfilePicture,
 		ReportSaved: &dto.ReportSaved{
 			UserID:   userID,
 			ReportID: report.ID,
@@ -931,10 +980,10 @@ func (s *ReportService) GetReportByID(ctx context.Context, userID, reportID uint
 					UpdatedAt:    reaction.UpdatedAt,
 				})
 				if reaction.UserID == report.UserID {
-					if reaction.Type == model.Like {
+					if reaction.Type == reportModel.Like {
 						isLikedByCurrentUser = true
 					}
-					if reaction.Type == model.Dislike {
+					if reaction.Type == reportModel.Dislike {
 						isDislikedByCurrentUser = true
 					}
 				}
@@ -972,10 +1021,10 @@ func (s *ReportService) GetReportByID(ctx context.Context, userID, reportID uint
 					UpdatedAt: vote.UpdatedAt,
 				})
 				if vote.UserID == userID {
-					if vote.VoteType == model.RESOLVED {
+					if vote.VoteType == reportModel.RESOLVED {
 						isResolvedByCurrentUser = true
 					}
-					if vote.VoteType == model.ON_PROGRESS {
+					if vote.VoteType == reportModel.ON_PROGRESS {
 						isOnProgressByCurrentUser = true
 					}
 				}
@@ -1035,8 +1084,8 @@ func (s *ReportService) SearchReports(ctx context.Context, searchQuery string, r
 }
 
 func (s *ReportService) ReactToReport(ctx context.Context, userID uint, reportID uint, reactionType string) (*dto.ReactReportResponse, error) {
-	modelReactionType := model.ReactionType(reactionType)
-	var resultReaction *model.ReportReaction
+	modelReactionType := reportModel.ReactionType(reactionType)
+	var resultReaction *reportModel.ReportReaction
 	isDelete := false
 
 	err := s.txManager.Transaction(ctx, func(tx *gorm.DB) error {
@@ -1049,7 +1098,7 @@ func (s *ReportService) ReactToReport(ctx context.Context, userID uint, reportID
 
 		switch {
 		case existingReaction == nil:
-			newReaction := model.ReportReaction{UserID: userID, ReportID: reportID, Type: modelReactionType}
+			newReaction := reportModel.ReportReaction{UserID: userID, ReportID: reportID, Type: modelReactionType}
 			newReportReaction, err := txReportReactionRepo.Create(ctx, &newReaction)
 			if err != nil {
 				return util.New(500, "REACTION_CREATE_FAILED", "Failed to add reaction", err.Error(), nil)
@@ -1095,20 +1144,27 @@ func (s *ReportService) ReactToReport(ctx context.Context, userID uint, reportID
 		return nil, util.New(500, "REPORT_FETCH_FAILED", "Failed to retrieve report", err.Error(), nil)
 	}
 
-	reactorUser, err := s.userRepo.GetByID(ctx, userID)
+	reactorUserModel, err := s.userRepo.GetByID(ctx, userID)
 	if err != nil {
 		return nil, util.New(500, "USER_FETCH_FAILED", "Failed to retrieve user data", err.Error(), nil)
 	}
+	reactorUser := reportUserDTO(
+		reactorUserModel.ID, reactorUserModel.Username, reactorUserModel.Email, reactorUserModel.FullName,
+		dto.ReportUserProfile{Bio: reactorUserModel.Profile.Bio, ProfilePicture: reactorUserModel.Profile.ProfilePicture, Gender: reactorUserModel.Profile.Gender, Birthday: reactorUserModel.Profile.Birthday},
+		reactorUserModel.IsDefaultUsername, reactorUserModel.IsDisableEmailNotification,
+	)
 
 	if report.UserID != userID {
 		if err := s.tasksService.CreateNotificationTask(
-			report.UserID,
-			"Someone reacted to your report",
-			fmt.Sprintf("User %s reacted to your report", reactorUser.Username),
-			util.StrPtrOrNil(reactorUser.Username),
-			model.EntityTypeUser,
-			model.ReportNotificationCategory,
-			model.NotificationTypeInfo,
+			task.CreateNotificationPayload{
+				UserID:      report.UserID,
+				Title:       "Someone reacted to your report",
+				Description: fmt.Sprintf("User %s reacted to your report", reactorUser.Username),
+				EntityID:    util.StrPtrOrNil(reactorUser.Username),
+				EntityType:  string(notificationModel.EntityTypeUser),
+				Category:    string(notificationModel.ReportNotificationCategory),
+				Type:        string(notificationModel.NotificationTypeInfo),
+			},
 		); err != nil {
 			return nil, util.New(500, "NOTIFICATION_TASK_FAILED", "Failed to create notification task", err.Error(), nil)
 		}
@@ -1119,8 +1175,8 @@ func (s *ReportService) ReactToReport(ctx context.Context, userID uint, reportID
 
 func (s *ReportService) VoteToReport(ctx context.Context, userID uint, reportID uint, voteType string) (*dto.GetVoteReportResponse, error) {
 	var result *dto.GetVoteReportResponse
-	var voterUser *model.User
-	var potentiallyResolvedReport *model.Report
+	var voterUser *dto.ReportUserDTO
+	var potentiallyResolvedReport *reportModel.Report
 	var reportOwnerID uint
 	shouldSendVoteNotification := false
 	err := s.txManager.Transaction(ctx, func(tx *gorm.DB) error {
@@ -1147,15 +1203,15 @@ func (s *ReportService) VoteToReport(ctx context.Context, userID uint, reportID 
 		if report.UserID == userID {
 			return util.New(400, "CANNOT_VOTE_OWN_REPORT", "You cannot vote on your own report", "", nil)
 		}
-		if report.ReportStatus != model.WAITING && report.ReportStatus != model.ON_PROGRESS {
+		if report.ReportStatus != reportModel.WAITING && report.ReportStatus != reportModel.ON_PROGRESS {
 			return util.New(400, "REPORT_NOT_AVAILABLE_FOR_VOTING", "This report is not available for voting", "", nil)
 		}
 		if report.HasProgress == nil || !*report.HasProgress {
 			return util.New(400, "REPORT_NO_PROGRESS", "You cannot vote on a report without progress (information only)", "", nil)
 		}
 
-		modelVoteType := model.ReportStatus(voteType)
-		newVote := model.ReportVote{
+		modelVoteType := reportModel.ReportStatus(voteType)
+		newVote := reportModel.ReportVote{
 			UserID: userID, ReportID: reportID, VoteType: modelVoteType,
 			CreatedAt: time.Now().Unix(), UpdatedAt: time.Now().Unix(),
 		}
@@ -1177,20 +1233,20 @@ func (s *ReportService) VoteToReport(ctx context.Context, userID uint, reportID 
 		secondVote := voteTypeCountsOrder[1]
 		marginVote := float64(topVote.Count-secondVote.Count) / float64(totalVote) * 100
 		limitTopVote := 2
-		if marginVote >= 20.0 && topVote.Count >= limitTopVote && report.ReportStatus != model.WAITING_CONFIRMATION && topVote.Type != report.ReportStatus {
-			report.ReportStatus = model.WAITING_CONFIRMATION
-			report.LastUpdatedBy = model.System
+		if marginVote >= 20.0 && topVote.Count >= limitTopVote && report.ReportStatus != reportModel.WAITING_CONFIRMATION && topVote.Type != report.ReportStatus {
+			report.ReportStatus = reportModel.WAITING_CONFIRMATION
+			report.LastUpdatedBy = reportModel.System
 			report.LastUpdatedProgressAt = util.Int64PtrOrNil(time.Now().Unix())
 			report.PotentiallyResolvedAt = util.Int64PtrOrNil(time.Now().Unix())
 			potentiallyResolvedReport = report
 			reportStatusMessage := map[any]string{
-				model.RESOLVED:             "RESOLVED",
-				model.ON_PROGRESS:          "IN PROGRESS",
-				model.WAITING_CONFIRMATION: "WAITING FOR CONFIRMATION",
+				reportModel.RESOLVED:             "RESOLVED",
+				reportModel.ON_PROGRESS:          "IN PROGRESS",
+				reportModel.WAITING_CONFIRMATION: "WAITING FOR CONFIRMATION",
 			}
 			progressNotes := fmt.Sprintf("The report is waiting for confirmation because it received the highest number of votes with report status '%s' and total votes: %d.", reportStatusMessage[topVote.Type], totalVote)
-			newProgress := &model.ReportProgress{
-				ReportID: reportID, UserID: userID, Status: model.WAITING_CONFIRMATION,
+			newProgress := &reportModel.ReportProgress{
+				ReportID: reportID, UserID: userID, Status: reportModel.WAITING_CONFIRMATION,
 				Notes: progressNotes, CreatedAt: time.Now().Unix(),
 			}
 			if _, err := txReportProgressRepo.Create(ctx, newProgress); err != nil {
@@ -1203,7 +1259,7 @@ func (s *ReportService) VoteToReport(ctx context.Context, userID uint, reportID 
 		if report.ReportStatus != previousStatus {
 			eventType := task.NotificationReportStatusChanged
 			title := "Report status changed"
-			if report.ReportStatus == model.RESOLVED {
+			if report.ReportStatus == reportModel.RESOLVED {
 				eventType = task.NotificationReportResolved
 				title = "Report resolved"
 			}
@@ -1220,10 +1276,15 @@ func (s *ReportService) VoteToReport(ctx context.Context, userID uint, reportID 
 			}
 		}
 		if report.UserID != userID {
-			voterUser, err = s.userRepo.GetByID(ctx, userID)
+			voterUserModel, err := s.userRepo.GetByID(ctx, userID)
 			if err != nil {
 				return util.New(500, "USER_FETCH_FAILED", "Failed to retrieve user data", err.Error(), nil)
 			}
+			voterUser = reportUserDTO(
+				voterUserModel.ID, voterUserModel.Username, voterUserModel.Email, voterUserModel.FullName,
+				dto.ReportUserProfile{Bio: voterUserModel.Profile.Bio, ProfilePicture: voterUserModel.Profile.ProfilePicture, Gender: voterUserModel.Profile.Gender, Birthday: voterUserModel.Profile.Birthday},
+				voterUserModel.IsDefaultUsername, voterUserModel.IsDisableEmailNotification,
+			)
 			shouldSendVoteNotification = true
 		}
 		result = &dto.GetVoteReportResponse{
@@ -1238,14 +1299,23 @@ func (s *ReportService) VoteToReport(ctx context.Context, userID uint, reportID 
 		return nil, err
 	}
 	if potentiallyResolvedReport != nil {
+		reportOwnerModel, err := s.userRepo.GetByID(ctx, potentiallyResolvedReport.UserID)
+		if err != nil {
+			return nil, util.New(500, "USER_FETCH_FAILED", "Failed to retrieve report owner", err.Error(), nil)
+		}
+		reportOwner := reportUserDTO(
+			reportOwnerModel.ID, reportOwnerModel.Username, reportOwnerModel.Email, reportOwnerModel.FullName,
+			dto.ReportUserProfile{Bio: reportOwnerModel.Profile.Bio, ProfilePicture: reportOwnerModel.Profile.ProfilePicture, Gender: reportOwnerModel.Profile.Gender, Birthday: reportOwnerModel.Profile.Birthday},
+			reportOwnerModel.IsDefaultUsername, reportOwnerModel.IsDisableEmailNotification,
+		)
 		reportLink := fmt.Sprintf("%s/main/reports/%d", util.ClientURL(), potentiallyResolvedReport.ID)
 		go sendPotentiallyResolvedReportEmail(
-			potentiallyResolvedReport.User.Email,
-			potentiallyResolvedReport.User.Username,
+			reportOwner.Email,
+			reportOwner.Username,
 			potentiallyResolvedReport.ReportTitle,
 			reportLink,
 			7,
-			potentiallyResolvedReport.User.IsDisableEmailNotification,
+			reportOwner.IsDisableEmailNotification,
 		)
 		if err := s.tasksService.AutoResolveReportTask(reportID); err != nil {
 			return nil, util.New(500, "AUTO_RESOLVE_TASK_FAILED", "Failed to create automatic resolution task", err.Error(), nil)
@@ -1253,13 +1323,15 @@ func (s *ReportService) VoteToReport(ctx context.Context, userID uint, reportID 
 	}
 	if shouldSendVoteNotification {
 		if err := s.tasksService.CreateNotificationTask(
-			reportOwnerID,
-			"Someone voted on your report",
-			fmt.Sprintf("User %s voted on your report", voterUser.Username),
-			util.StrPtrOrNil(strconv.FormatUint(uint64(reportID), 10)),
-			model.EntityTypeReport,
-			model.ReportNotificationCategory,
-			model.NotificationTypeInfo,
+			task.CreateNotificationPayload{
+				UserID:      reportOwnerID,
+				Title:       "Someone voted on your report",
+				Description: fmt.Sprintf("User %s voted on your report", voterUser.Username),
+				EntityID:    util.StrPtrOrNil(strconv.FormatUint(uint64(reportID), 10)),
+				EntityType:  string(notificationModel.EntityTypeReport),
+				Category:    string(notificationModel.ReportNotificationCategory),
+				Type:        string(notificationModel.NotificationTypeInfo),
+			},
 		); err != nil {
 			return nil, util.New(500, "NOTIFICATION_TASK_FAILED", "Failed to create vote notification task", err.Error(), nil)
 		}
@@ -1287,21 +1359,21 @@ func (s *ReportService) UploadProgressReport(ctx context.Context, userID, report
 		if report.HasProgress == nil || !*report.HasProgress {
 			return util.New(400, "REPORT_NO_PROGRESS", "This report does not require progress (information only)", "", nil)
 		}
-		if report.ReportStatus == model.RESOLVED {
+		if report.ReportStatus == reportModel.RESOLVED {
 			return util.New(400, "REPORT_ALREADY_RESOLVED", "The report is complete and can no longer receive progress updates", "", nil)
 		}
 
-		if req.Status == string(model.RESOLVED) {
-			report.ReportStatus = model.RESOLVED
+		if req.Status == string(reportModel.RESOLVED) {
+			report.ReportStatus = reportModel.RESOLVED
 			if _, err := txReportRepo.Update(ctx, report); err != nil {
 				return util.New(500, "REPORT_UPDATE_FAILED", "Failed to update report status", err.Error(), nil)
 			}
 		}
 
-		reportProgress := &model.ReportProgress{
+		reportProgress := &reportModel.ReportProgress{
 			ReportID:    reportID,
 			UserID:      userID,
-			Status:      model.ReportStatus(req.Status),
+			Status:      reportModel.ReportStatus(req.Status),
 			Notes:       req.Notes,
 			Attachment1: req.Attachment1,
 			Attachment2: req.Attachment2,
@@ -1312,9 +1384,9 @@ func (s *ReportService) UploadProgressReport(ctx context.Context, userID, report
 			return util.New(500, "PROGRESS_CREATE_FAILED", "Failed to upload report progress", err.Error(), nil)
 		}
 
-		report.ReportStatus = model.ReportStatus(req.Status)
+		report.ReportStatus = reportModel.ReportStatus(req.Status)
 		report.AdminOverride = util.BoolPtrOrNil(true)
-		report.LastUpdatedBy = model.Owner
+		report.LastUpdatedBy = reportModel.Owner
 		report.LastUpdatedProgressAt = util.Int64PtrOrNil(time.Now().Unix())
 		if _, err := txReportRepo.Update(ctx, report); err != nil {
 			return util.New(500, "REPORT_UPDATE_FAILED", "Failed to update report status", err.Error(), nil)
@@ -1322,7 +1394,7 @@ func (s *ReportService) UploadProgressReport(ctx context.Context, userID, report
 		if report.ReportStatus != previousStatus {
 			eventType := task.NotificationReportStatusChanged
 			title := "Report status changed"
-			if report.ReportStatus == model.RESOLVED {
+			if report.ReportStatus == reportModel.RESOLVED {
 				eventType = task.NotificationReportResolved
 				title = "Report resolved"
 			}
@@ -1390,7 +1462,7 @@ func (s *ReportService) CreateReportComment(ctx context.Context, userID, reportI
 		return nil, util.New(400, "REPORT_DELETED", "Cannot comment on a deleted report", "", nil)
 	}
 
-	if report.ReportStatus == model.EXPIRED {
+	if report.ReportStatus == reportModel.EXPIRED {
 		return nil, util.New(400, "REPORT_EXPIRED", "Cannot comment on an expired report", "", nil)
 	}
 
@@ -1404,14 +1476,14 @@ func (s *ReportService) CreateReportComment(ctx context.Context, userID, reportI
 		return nil, util.New(400, "INVALID_THREAD_ROOT_ID", "Invalid thread root ID", err.Error(), nil)
 	}
 
-	var commentMedia model.CommentMedia
+	var commentMedia reportModel.CommentMedia
 
 	if req.MediaType != nil {
-		commentMediaType := model.CommentMediaType(*req.MediaType)
+		commentMediaType := reportModel.CommentMediaType(*req.MediaType)
 		if req.MediaURL == nil {
 			return nil, util.New(400, "MEDIA_URL_REQUIRED", "Media URL is required when a media type is provided", "", nil)
 		}
-		commentMedia = model.CommentMedia{
+		commentMedia = reportModel.CommentMedia{
 			URL:    *req.MediaURL,
 			Type:   commentMediaType,
 			Width:  req.MediaWidth,
@@ -1419,8 +1491,8 @@ func (s *ReportService) CreateReportComment(ctx context.Context, userID, reportI
 		}
 	}
 
-	var reportComment model.ReportComment
-	reportComment = model.ReportComment{
+	var reportComment reportModel.ReportComment
+	reportComment = reportModel.ReportComment{
 		ReportID:        reportID,
 		UserID:          userID,
 		Content:         req.Content,
@@ -1437,10 +1509,15 @@ func (s *ReportService) CreateReportComment(ctx context.Context, userID, reportI
 	}
 	newCommentID := reportCommentCreated.ID.Hex()
 
-	commenter, err := s.userRepo.GetByID(ctx, userID)
+	commenterModel, err := s.userRepo.GetByID(ctx, userID)
 	if err != nil {
 		return nil, util.New(500, "USER_FETCH_FAILED", "Failed to retrieve user data", err.Error(), nil)
 	}
+	commenter := reportUserDTO(
+		commenterModel.ID, commenterModel.Username, commenterModel.Email, commenterModel.FullName,
+		dto.ReportUserProfile{Bio: commenterModel.Profile.Bio, ProfilePicture: commenterModel.Profile.ProfilePicture, Gender: commenterModel.Profile.Gender, Birthday: commenterModel.Profile.Birthday},
+		commenterModel.IsDefaultUsername, commenterModel.IsDisableEmailNotification,
+	)
 
 	notifyReportOwner := report.UserID != userID
 	var replyUserID uint
@@ -1464,9 +1541,9 @@ func (s *ReportService) CreateReportComment(ctx context.Context, userID, reportI
 					Title:       "Someone commented on your report",
 					Description: fmt.Sprintf("User %s commented on your report", commenter.Username),
 					EntityID:    util.StrPtrOrNil(entityID),
-					EntityType:  model.EntityTypeComment,
-					Category:    model.ReportNotificationCategory,
-					Type:        model.NotificationTypeInfo,
+					EntityType:  string(notificationModel.EntityTypeComment),
+					Category:    string(notificationModel.ReportNotificationCategory),
+					Type:        string(notificationModel.NotificationTypeInfo),
 				},
 			); err != nil {
 				return err
@@ -1482,9 +1559,9 @@ func (s *ReportService) CreateReportComment(ctx context.Context, userID, reportI
 					Title:       "Seseorang membalas komentar Anda",
 					Description: fmt.Sprintf("User %s replied to your comment", commenter.Username),
 					EntityID:    util.StrPtrOrNil(entityID),
-					EntityType:  model.EntityTypeComment,
-					Category:    model.ReportNotificationCategory,
-					Type:        model.NotificationTypeInfo,
+					EntityType:  string(notificationModel.EntityTypeComment),
+					Category:    string(notificationModel.ReportNotificationCategory),
+					Type:        string(notificationModel.NotificationTypeInfo),
 				},
 			); err != nil {
 				return err
@@ -1497,7 +1574,14 @@ func (s *ReportService) CreateReportComment(ctx context.Context, userID, reportI
 	}
 
 	if report.UserID != userID {
-		if err := s.tasksService.SendReportCommentNotificationTask(*report, *reportCommentCreated, *commenter); err != nil {
+		if err := s.tasksService.SendReportCommentNotificationTask(task.SendReportCommentNotificationPayload{
+			Report: task.ReportNotificationData{
+				ID:          report.ID,
+				UserID:      report.UserID,
+				ReportTitle: report.ReportTitle,
+			},
+			CommenterUsername: commenter.Username,
+		}); err != nil {
 			return nil, util.New(500, "NOTIFICATION_TASK_FAILED", "Failed to create report email notification task", err.Error(), nil)
 		}
 	}
@@ -1508,13 +1592,15 @@ func (s *ReportService) CreateReportComment(ctx context.Context, userID, reportI
 		}
 		entityID := fmt.Sprintf("%d:%s", reportID, newCommentID)
 		if err := s.tasksService.CreateNotificationTask(
-			mentionedUserID,
-			fmt.Sprintf("User %s mentioned you in a comment", commenter.Username),
-			fmt.Sprintf("/reports/%d", reportID),
-			util.StrPtrOrNil(entityID),
-			model.EntityTypeComment,
-			model.ReportNotificationCategory,
-			model.NotificationTypeInfo,
+			task.CreateNotificationPayload{
+				UserID:      mentionedUserID,
+				Title:       fmt.Sprintf("User %s mentioned you in a comment", commenter.Username),
+				Description: fmt.Sprintf("/reports/%d", reportID),
+				EntityID:    util.StrPtrOrNil(entityID),
+				EntityType:  string(notificationModel.EntityTypeComment),
+				Category:    string(notificationModel.ReportNotificationCategory),
+				Type:        string(notificationModel.NotificationTypeInfo),
+			},
 		); err != nil {
 			return nil, util.New(500, "NOTIFICATION_TASK_FAILED", "Failed to create mention notification task", err.Error(), nil)
 		}
@@ -1592,13 +1678,18 @@ func (s *ReportService) GetReportComments(ctx context.Context, reportID uint, cu
 		return nil, util.New(500, "USER_FETCH_FAILED", "Failed to retrieve user data", err.Error(), nil)
 	}
 
-	userMap := make(map[uint]*model.User)
+	userMap := make(map[uint]*dto.ReportUserDTO)
 	for i := range users {
-		userMap[users[i].ID] = &users[i]
+		user := &users[i]
+		userMap[user.ID] = reportUserDTO(
+			user.ID, user.Username, user.Email, user.FullName,
+			dto.ReportUserProfile{Bio: user.Profile.Bio, ProfilePicture: user.Profile.ProfilePicture, Gender: user.Profile.Gender, Birthday: user.Profile.Birthday},
+			user.IsDefaultUsername, user.IsDisableEmailNotification,
+		)
 	}
 
 	replyCounts := make(map[string]int64)
-	mentionsMap := make(map[string][]model.Mention)
+	mentionsMap := make(map[string][]reportModel.Mention)
 
 	for _, comment := range commentsFromDB {
 		count, err := s.reportCommentRepo.GetCountsByRootID(ctx, comment.ID)
@@ -1626,7 +1717,7 @@ func (s *ReportService) GetReportComments(ctx context.Context, reportID uint, cu
 			seen[id] = struct{}{}
 
 			if u, ok := userMap[id]; ok {
-				mentionsMap[comment.ID.Hex()] = append(mentionsMap[comment.ID.Hex()], model.Mention{
+				mentionsMap[comment.ID.Hex()] = append(mentionsMap[comment.ID.Hex()], reportModel.Mention{
 					UserID:   u.ID,
 					Username: u.Username,
 				})
@@ -1652,7 +1743,7 @@ func (s *ReportService) GetReportStatistics(ctx context.Context) (*dto.GetReport
 		return nil, util.New(500, "TOTAL_REPORTS_FETCH_FAILED", "Failed to retrieve total reports", err.Error(), nil)
 	}
 
-	reportsByStatus, err := s.reportRepo.GetByReportStatusCount(ctx, string(model.WAITING), string(model.ON_PROGRESS), string(model.WAITING_CONFIRMATION), string(model.RESOLVED), string(model.EXPIRED))
+	reportsByStatus, err := s.reportRepo.GetByReportStatusCount(ctx, string(reportModel.WAITING), string(reportModel.ON_PROGRESS), string(reportModel.WAITING_CONFIRMATION), string(reportModel.RESOLVED), string(reportModel.EXPIRED))
 	if err != nil {
 		return nil, util.New(500, "RESOLVED_REPORTS_FETCH_FAILED", "Failed to retrieve resolved reports", err.Error(), nil)
 	}
@@ -1725,7 +1816,7 @@ func (s *ReportService) GetReportCommentReplies(ctx context.Context, rootID stri
 		parentIDs = append(parentIDs, id)
 	}
 
-	parentsData := make(map[string]*model.ReportComment)
+	parentsData := make(map[string]*reportModel.ReportComment)
 	if len(parentIDs) > 0 {
 		parents, err := s.reportCommentRepo.GetByIDs(ctx, parentIDs)
 		if err != nil {
@@ -1748,9 +1839,14 @@ func (s *ReportService) GetReportCommentReplies(ctx context.Context, rootID stri
 		return nil, util.New(500, "USER_FETCH_FAILED", "Failed to retrieve user data", err.Error(), nil)
 	}
 
-	userMap := make(map[uint]*model.User, len(users))
+	userMap := make(map[uint]*dto.ReportUserDTO, len(users))
 	for i := range users {
-		userMap[users[i].ID] = &users[i]
+		user := &users[i]
+		userMap[user.ID] = reportUserDTO(
+			user.ID, user.Username, user.Email, user.FullName,
+			dto.ReportUserProfile{Bio: user.Profile.Bio, ProfilePicture: user.Profile.ProfilePicture, Gender: user.Profile.Gender, Birthday: user.Profile.Birthday},
+			user.IsDefaultUsername, user.IsDisableEmailNotification,
+		)
 	}
 
 	hasMore := len(repliesFromDB) > limit
@@ -1836,7 +1932,7 @@ func (s *ReportService) SaveReport(ctx context.Context, userID uint, reportID ui
 
 		if save {
 			if savedReport == nil {
-				err := txReportSavedRepo.Create(ctx, &model.ReportSaved{
+				err := txReportSavedRepo.Create(ctx, &reportModel.ReportSaved{
 					UserID:   userID,
 					ReportID: reportID,
 				})

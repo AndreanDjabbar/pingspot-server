@@ -17,7 +17,7 @@ WORKDIR /app
 RUN addgroup -S appgroup && adduser -S appuser -G appgroup
 
 COPY --from=builder /app/pingspot .
-COPY --from=builder /app/keys ./keys
+COPY --from=builder /app/certs ./certs
 
 RUN chown -R appuser:appgroup /app
 

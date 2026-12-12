@@ -5,9 +5,9 @@ import (
 	"encoding/json"
 	"fmt"
 	"math"
+	outboxRepository "pingspot/internal/infrastructure/outbox/repository"
+	outboxModel "pingspot/internal/infrastructure/outbox/model"
 	"pingspot/internal/logger"
-	"pingspot/internal/model"
-	"pingspot/internal/repository"
 	"pingspot/internal/task"
 	"time"
 
@@ -20,12 +20,12 @@ type OutboxService interface {
 }
 
 type outboxService struct {
-	outboxRepo   repository.OutboxRepository
+	outboxRepo   outboxRepository.OutboxRepository
 	tasksService task.TaskService
 }
 
 func NewOutboxService(
-	outboxRepo repository.OutboxRepository,
+	outboxRepo outboxRepository.OutboxRepository,
 	tasksService task.TaskService,
 ) OutboxService {
 	return &outboxService{
@@ -102,7 +102,7 @@ func retryDelay(attempt int) time.Duration {
 
 func (s *outboxService) dispatchEvent(
 	ctx context.Context,
-	event model.OutboxEvent,
+	event outboxModel.OutboxEvent,
 ) error {
 	switch event.EventType {
 	case task.TaskCreateNotification,

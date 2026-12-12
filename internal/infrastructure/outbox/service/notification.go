@@ -4,18 +4,19 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	notificationModel "pingspot/internal/domain/notification_service/model"
+	reportModel "pingspot/internal/domain/report_service/model"
+	socialRepository "pingspot/internal/domain/social_service/repository"
+	outboxRepository "pingspot/internal/infrastructure/outbox/repository"
+	outboxModel "pingspot/internal/infrastructure/outbox/model"
+	"pingspot/internal/task"
 	"strconv"
 	"time"
-
-	socialRepository "pingspot/internal/domain/social_service/repository"
-	"pingspot/internal/model"
-	"pingspot/internal/repository"
-	"pingspot/internal/task"
 )
 
 func CreateNotificationEvents(
 	ctx context.Context,
-	outboxRepo repository.OutboxRepository,
+	outboxRepo outboxRepository.OutboxRepository,
 	eventType string,
 	userIDs []uint,
 	payload task.CreateNotificationPayload,
@@ -37,10 +38,10 @@ func CreateNotificationEvents(
 			return fmt.Errorf("marshal notification payload: %w", err)
 		}
 
-		event := model.OutboxEvent{
+		event := outboxModel.OutboxEvent{
 			EventType:   eventType,
 			Payload:     data,
-			Status:      model.OutboxStatusPending,
+			Status:      outboxModel.OutboxStatusPending,
 			AvailableAt: time.Now(),
 		}
 		if err := outboxRepo.Create(ctx, &event); err != nil {
@@ -52,9 +53,9 @@ func CreateNotificationEvents(
 
 func CreateReportFollowerNotificationEvents(
 	ctx context.Context,
-	outboxRepo repository.OutboxRepository,
+	outboxRepo outboxRepository.OutboxRepository,
 	followRepo socialRepository.FollowRepository,
-	report model.Report,
+	report reportModel.Report,
 	actorID uint,
 	eventType string,
 	title string,
@@ -66,9 +67,9 @@ func CreateReportFollowerNotificationEvents(
 	}
 
 	userIDs := make([]uint, 0, len(followers))
-	for _, follower := range followers {
-		if follower != nil && follower.ID != actorID {
-			userIDs = append(userIDs, follower.ID)
+	for _, followerID := range followers {
+		if followerID != actorID {
+			userIDs = append(userIDs, followerID)
 		}
 	}
 
@@ -76,9 +77,9 @@ func CreateReportFollowerNotificationEvents(
 		Title:       title,
 		Description: description,
 		EntityID:    stringPtr(strconv.FormatUint(uint64(report.ID), 10)),
-		EntityType:  model.EntityTypeReport,
-		Category:    model.ReportNotificationCategory,
-		Type:        model.NotificationTypeInfo,
+		EntityType:  string(notificationModel.EntityTypeReport),
+		Category:    string(notificationModel.ReportNotificationCategory),
+		Type:        string(notificationModel.NotificationTypeInfo),
 	})
 }
 

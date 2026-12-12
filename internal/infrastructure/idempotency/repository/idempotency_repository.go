@@ -3,7 +3,7 @@ package repository
 import (
 	"context"
 	"errors"
-	"pingspot/internal/model"
+	idempotencyModel "pingspot/internal/infrastructure/idempotency/model"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgconn"
@@ -13,8 +13,8 @@ import (
 var ErrIdempotencyRecordConflict = errors.New("idempotency record already exists")
 
 type IdempotencyRepository interface {
-	Get(ctx context.Context, userID uint, idempotencyKey, method, route string) (*model.IdempotencyRecord, error)
-	Create(ctx context.Context, record *model.IdempotencyRecord) error
+	Get(ctx context.Context, userID uint, idempotencyKey, method, route string) (*idempotencyModel.IdempotencyRecord, error)
+	Create(ctx context.Context, record *idempotencyModel.IdempotencyRecord) error
 	Complete(ctx context.Context, idempotencyID uint, responseStatus int, body []byte) error
 	Delete(ctx context.Context, idempotencyID uint) error
 }
@@ -27,8 +27,8 @@ func NewIdempotencyRepository(db *gorm.DB) IdempotencyRepository {
 	return &idempotencyRepository{db: db}
 }
 
-func (r *idempotencyRepository) Get(ctx context.Context, userID uint, idempotencyKey, method, route string) (*model.IdempotencyRecord, error) {
-	var record model.IdempotencyRecord
+func (r *idempotencyRepository) Get(ctx context.Context, userID uint, idempotencyKey, method, route string) (*idempotencyModel.IdempotencyRecord, error) {
+	var record idempotencyModel.IdempotencyRecord
 	err := r.db.WithContext(ctx).Where("user_id = ? AND idempotency_key = ? AND method = ? AND route = ?", userID, idempotencyKey, method, route).First(&record).Error
 	if err != nil {
 		return nil, err
@@ -36,7 +36,7 @@ func (r *idempotencyRepository) Get(ctx context.Context, userID uint, idempotenc
 	return &record, nil
 }
 
-func (r *idempotencyRepository) Create(ctx context.Context, record *model.IdempotencyRecord) error {
+func (r *idempotencyRepository) Create(ctx context.Context, record *idempotencyModel.IdempotencyRecord) error {
 	if err := r.db.WithContext(ctx).Create(record).Error; err != nil {
 		var pgError *pgconn.PgError
 		if errors.Is(err, gorm.ErrDuplicatedKey) || (errors.As(err, &pgError) && pgError.Code == "23505") {
@@ -55,12 +55,12 @@ func (r *idempotencyRepository) Complete(ctx context.Context, idempotencyID uint
 		"response_body":   body,
 		"completed_at":    now,
 	}
-	if err := r.db.WithContext(ctx).Model(&model.IdempotencyRecord{}).Where("id = ?", idempotencyID).Updates(updates).Error; err != nil {
+	if err := r.db.WithContext(ctx).Model(&idempotencyModel.IdempotencyRecord{}).Where("id = ?", idempotencyID).Updates(updates).Error; err != nil {
 		return err
 	}
 	return nil
 }
 
 func (r *idempotencyRepository) Delete(ctx context.Context, idempotencyID uint) error {
-	return r.db.WithContext(ctx).Delete(&model.IdempotencyRecord{}, idempotencyID).Error
+	return r.db.WithContext(ctx).Delete(&idempotencyModel.IdempotencyRecord{}, idempotencyID).Error
 }

@@ -4,13 +4,14 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	notificationModel "pingspot/internal/domain/notification_service/model"
 	"pingspot/internal/domain/social_service/dto"
+	socialModel "pingspot/internal/domain/social_service/model"
 	socialRepository "pingspot/internal/domain/social_service/repository"
 	userRepository "pingspot/internal/domain/user_service/repository"
 	"pingspot/internal/infrastructure/database"
-	"pingspot/internal/model"
-	"pingspot/internal/outbox"
-	"pingspot/internal/repository"
+	outboxRepository "pingspot/internal/infrastructure/outbox/repository"
+	outbox "pingspot/internal/infrastructure/outbox/service"
 	"pingspot/internal/task"
 	"pingspot/internal/util"
 	"strconv"
@@ -22,10 +23,10 @@ type SocialService struct {
 	followRepo socialRepository.FollowRepository
 	userRepo   userRepository.UserRepository
 	txManager  database.TransactionManager
-	outboxRepo repository.OutboxRepository
+	outboxRepo outboxRepository.OutboxRepository
 }
 
-func NewSocialService(txManager database.TransactionManager, followRepo socialRepository.FollowRepository, userRepo userRepository.UserRepository, outboxRepo repository.OutboxRepository) *SocialService {
+func NewSocialService(txManager database.TransactionManager, followRepo socialRepository.FollowRepository, userRepo userRepository.UserRepository, outboxRepo outboxRepository.OutboxRepository) *SocialService {
 	return &SocialService{
 		txManager:  txManager,
 		followRepo: followRepo,
@@ -48,15 +49,15 @@ func (s *SocialService) Follow(
 	}
 
 	if currentUser.ID == req.FollowingID &&
-		req.FollowingType == string(model.FollowingTypeUser) {
+		req.FollowingType == string(socialModel.FollowingTypeUser) {
 		return nil, util.New(400, "FOLLOW_SELF_NOT_ALLOWED", "Cannot follow yourself", "", nil)
 	}
 
 	var followProcess string
 
-	follow := model.Follow{
+	follow := socialModel.Follow{
 		FollowingID:    req.FollowingID,
-		FollowingType:  model.FollowingType(req.FollowingType),
+		FollowingType:  socialModel.FollowingType(req.FollowingType),
 		FollowerUserID: currentUser.ID,
 	}
 
@@ -87,14 +88,14 @@ func (s *SocialService) Follow(
 			return util.New(500, "FOLLOW_FAILED", "Failed to follow user", err.Error(), nil)
 		}
 
-		if follow.FollowingType == model.FollowingTypeUser {
+		if follow.FollowingType == socialModel.FollowingTypeUser {
 			payload := task.CreateNotificationPayload{
 				Title:       "Someone started following you",
 				Description: fmt.Sprintf("User %s started following you", currentUser.Username),
 				EntityID:    util.StrPtrOrNil(strconv.FormatUint(uint64(currentUser.ID), 10)),
-				EntityType:  model.EntityTypeUser,
-				Category:    model.UserNotificationCategory,
-				Type:        model.NotificationTypeInfo,
+				EntityType:  string(notificationModel.EntityTypeUser),
+				Category:    string(notificationModel.UserNotificationCategory),
+				Type:        string(notificationModel.NotificationTypeInfo),
 			}
 
 			if err := outbox.CreateNotificationEvents(
@@ -125,7 +126,7 @@ func (s *SocialService) Follow(
 }
 
 func (s *SocialService) GetFollowing(ctx context.Context, followingID uint, followingType string, currentUserID uint) (*dto.GetFollowDataResponse, error) {
-	followingTypeEnum := model.FollowingType(followingType)
+	followingTypeEnum := socialModel.FollowingType(followingType)
 	followersCount, err := s.followRepo.GetFollowersCount(ctx, followingID, followingTypeEnum)
 	if err != nil {
 		return nil, util.New(500, "FOLLOWERS_COUNT_FETCH_FAILED", "Failed to retrieve follower count", err.Error(), nil)
@@ -175,10 +176,10 @@ func (s *SocialService) GetUserConnectionsFollowers(ctx context.Context, userID 
 	var followersDTO []*dto.UserConnection
 	for _, itemFollower := range userFollowers {
 		followersDTO = append(followersDTO, &dto.UserConnection{
-			UserID:         itemFollower.User.ID,
-			Username:       itemFollower.User.Username,
-			FullName:       itemFollower.User.FullName,
-			ProfilePicture: itemFollower.User.Profile.ProfilePicture,
+			UserID:         itemFollower.UserID,
+			Username:       itemFollower.Username,
+			FullName:       itemFollower.FullName,
+			ProfilePicture: itemFollower.ProfilePicture,
 			Status:         "offline",
 			Relation:       "follower",
 			FollowID:       itemFollower.Follow.ID,
@@ -208,10 +209,10 @@ func (s *SocialService) GetUserConnectionsFollowing(ctx context.Context, userID 
 	var followingDTO []*dto.UserConnection
 	for _, itemFollowing := range userFollowing {
 		followingDTO = append(followingDTO, &dto.UserConnection{
-			UserID:         itemFollowing.User.ID,
-			Username:       itemFollowing.User.Username,
-			FullName:       itemFollowing.User.FullName,
-			ProfilePicture: itemFollowing.User.Profile.ProfilePicture,
+			UserID:         itemFollowing.UserID,
+			Username:       itemFollowing.Username,
+			FullName:       itemFollowing.FullName,
+			ProfilePicture: itemFollowing.ProfilePicture,
 			FollowID:       itemFollowing.Follow.ID,
 			Status:         "offline",
 			Relation:       "following",

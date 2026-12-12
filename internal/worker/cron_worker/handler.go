@@ -5,11 +5,11 @@ import (
 	"fmt"
 	"pingspot/internal/domain/report_service/repository"
 	socialRepository "pingspot/internal/domain/social_service/repository"
+	userRepository "pingspot/internal/domain/user_service/repository"
 	"pingspot/internal/infrastructure/database"
+	outboxRepository "pingspot/internal/infrastructure/outbox/repository"
+	outbox "pingspot/internal/infrastructure/outbox/service"
 	"pingspot/internal/logger"
-	"pingspot/internal/model"
-	"pingspot/internal/outbox"
-	sharedRepository "pingspot/internal/repository"
 	"pingspot/internal/task"
 	"pingspot/internal/util"
 	"time"
@@ -20,24 +20,28 @@ import (
 type cronHandler struct {
 	txManager    database.TransactionManager
 	reportRepo   repository.ReportRepository
+	userRepo     userRepository.UserRepository
 	tasksService task.TaskService
 	followRepo   socialRepository.FollowRepository
-	outboxRepo   sharedRepository.OutboxRepository
+	outboxRepo   outboxRepository.OutboxRepository
 }
 
-func newCronHandler(txManager database.TransactionManager, reportRepo repository.ReportRepository, tasksService task.TaskService, followRepo socialRepository.FollowRepository, outboxRepo sharedRepository.OutboxRepository) *cronHandler {
+func newCronHandler(txManager database.TransactionManager, reportRepo repository.ReportRepository, userRepo userRepository.UserRepository, tasksService task.TaskService, followRepo socialRepository.FollowRepository, outboxRepo outboxRepository.OutboxRepository) *cronHandler {
 	return &cronHandler{
 		txManager:    txManager,
 		reportRepo:   reportRepo,
+		userRepo:     userRepo,
 		tasksService: tasksService,
 		followRepo:   followRepo,
 		outboxRepo:   outboxRepo,
 	}
 }
 
-func getAutoResolvedRemainingDay(report model.Report) int {
-	potentiallyResolvedAt := time.Unix(*report.PotentiallyResolvedAt, 0)
-	autoResolveTime := potentiallyResolvedAt.Add(7 * 24 * time.Hour)
+func getAutoResolvedRemainingDay(potentiallyResolvedAt *int64) int {
+	if potentiallyResolvedAt == nil {
+		return 0
+	}
+	autoResolveTime := time.Unix(*potentiallyResolvedAt, 0).Add(7 * 24 * time.Hour)
 	now := time.Now()
 	remaining := autoResolveTime.Sub(now)
 	if remaining <= 0 {
@@ -167,13 +171,18 @@ func (h *cronHandler) checkPotentiallyResolvedReport() error {
 			continue
 		}
 
-		if report.User.Email == "" || report.User.Username == "" {
+		reportOwner, err := h.userRepo.GetAuthUserByID(ctx, report.UserID)
+		if err != nil {
+			logger.Error(fmt.Sprintf("failed to retrieve report owner for report ID %d: %v", report.ID, err))
+			continue
+		}
+		if reportOwner.Email == "" || reportOwner.Username == "" {
 			logger.Error(fmt.Sprintf("user data not properly loaded for report ID %d, skipping email", report.ID))
 			continue
 		}
-		remainingDay := getAutoResolvedRemainingDay(report)
+		remainingDay := getAutoResolvedRemainingDay(report.PotentiallyResolvedAt)
 		reportLink := fmt.Sprintf("%s/main/report/%d", util.ClientURL(), report.ID)
-		go sendAutoResolvedRemainingDayEmail(report.User.Email, report.User.Username, report.ReportTitle, reportLink, remainingDay)
+		go sendAutoResolvedRemainingDayEmail(reportOwner.Email, reportOwner.Username, report.ReportTitle, reportLink, remainingDay)
 	}
 	return nil
 }

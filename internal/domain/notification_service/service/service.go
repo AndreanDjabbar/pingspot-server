@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"pingspot/internal/domain/notification_service/dto"
+	notificationModel "pingspot/internal/domain/notification_service/model"
 	notificationRepo "pingspot/internal/domain/notification_service/repository"
 	userRepo "pingspot/internal/domain/user_service/repository"
 	"pingspot/internal/infrastructure/database"
@@ -188,4 +189,33 @@ func (s *NotificationService) DeleteAllNotifications(ctx context.Context, userID
 		return util.New(500, "NOTIFICATION_DELETE_ALL_FAILED", "Failed to delete all notifications", err.Error(), nil)
 	}
 	return nil
+}
+
+func (s *NotificationService) CreateNotification(
+    ctx context.Context,
+    input dto.CreateNotification,
+) error {
+    notification := &notificationModel.Notification{
+        UserID:      input.UserID,
+        Title:       input.Title,
+        Description: input.Description,
+        EntityID:    input.EntityID,
+        EntityType:  &input.EntityType,
+        Category:    input.Category,
+        Type:        input.Type,
+        IsRead:      util.BoolPtrOrNil(false),
+    }
+
+    if err := s.notificationRepo.Create(ctx, notification); err != nil {
+        logger.Error("Failed to create notification", zap.Error(err))
+        return util.New(
+            500,
+            "NOTIFICATION_CREATE_FAILED",
+            "Failed to create notification",
+            err.Error(),
+            nil,
+        )
+    }
+
+    return nil
 }

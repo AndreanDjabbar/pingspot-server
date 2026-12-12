@@ -2,7 +2,7 @@ package repository
 
 import (
 	"context"
-	"pingspot/internal/model"
+	reportModel "pingspot/internal/domain/report_service/model"
 
 	"go.mongodb.org/mongo-driver/bson"
 	"go.mongodb.org/mongo-driver/bson/primitive"
@@ -11,14 +11,14 @@ import (
 )
 
 type ReportCommentRepository interface {
-	Create(ctx context.Context, report *model.ReportComment) (*model.ReportComment, error)
-	GetByID(ctx context.Context, commentID primitive.ObjectID) (*model.ReportComment, error)
-	GetByIDs(ctx context.Context, commentIDs []primitive.ObjectID) ([]*model.ReportComment, error)
-	GetByReportID(ctx context.Context, reportID uint) ([]*model.ReportComment, error)
+	Create(ctx context.Context, report *reportModel.ReportComment) (*reportModel.ReportComment, error)
+	GetByID(ctx context.Context, commentID primitive.ObjectID) (*reportModel.ReportComment, error)
+	GetByIDs(ctx context.Context, commentIDs []primitive.ObjectID) ([]*reportModel.ReportComment, error)
+	GetByReportID(ctx context.Context, reportID uint) ([]*reportModel.ReportComment, error)
 	GetCountsByReportID(ctx context.Context, reportID uint) (int64, error)
 	GetCountsByRootID(ctx context.Context, rootID primitive.ObjectID) (int64, error)
-	GetPaginatedRootByReportID(ctx context.Context, reportID uint, cursorID *primitive.ObjectID, limit int) ([]*model.ReportComment, error)
-	GetPaginatedRepliesByRootID(ctx context.Context, rootID primitive.ObjectID, cursorID *primitive.ObjectID, limit int) ([]*model.ReportComment, error)
+	GetPaginatedRootByReportID(ctx context.Context, reportID uint, cursorID *primitive.ObjectID, limit int) ([]*reportModel.ReportComment, error)
+	GetPaginatedRepliesByRootID(ctx context.Context, rootID primitive.ObjectID, cursorID *primitive.ObjectID, limit int) ([]*reportModel.ReportComment, error)
 }
 
 type reportCommentRepository struct {
@@ -33,7 +33,7 @@ func NewReportCommentRepository(db *mongo.Client) ReportCommentRepository {
 	}
 }
 
-func (r *reportCommentRepository) Create(ctx context.Context, comment *model.ReportComment) (*model.ReportComment, error) {
+func (r *reportCommentRepository) Create(ctx context.Context, comment *reportModel.ReportComment) (*reportModel.ReportComment, error) {
 	comment.ID = primitive.NewObjectID()
 
 	_, err := r.collection.InsertOne(ctx, comment)
@@ -44,11 +44,11 @@ func (r *reportCommentRepository) Create(ctx context.Context, comment *model.Rep
 	return comment, nil
 }
 
-func (r *reportCommentRepository) GetByID(ctx context.Context, commentID primitive.ObjectID) (*model.ReportComment, error) {
+func (r *reportCommentRepository) GetByID(ctx context.Context, commentID primitive.ObjectID) (*reportModel.ReportComment, error) {
 	filter := bson.M{
 		"_id": commentID,
 	}
-	var comment model.ReportComment
+	var comment reportModel.ReportComment
 	err := r.collection.FindOne(ctx, filter).Decode(&comment)
 	if err != nil {
 		return nil, err
@@ -56,7 +56,7 @@ func (r *reportCommentRepository) GetByID(ctx context.Context, commentID primiti
 	return &comment, nil
 }
 
-func (r *reportCommentRepository) GetByIDs(ctx context.Context, commentIDs []primitive.ObjectID) ([]*model.ReportComment, error) {
+func (r *reportCommentRepository) GetByIDs(ctx context.Context, commentIDs []primitive.ObjectID) ([]*reportModel.ReportComment, error) {
 	filter := bson.M{
 		"_id": bson.M{
 			"$in": commentIDs,
@@ -66,7 +66,7 @@ func (r *reportCommentRepository) GetByIDs(ctx context.Context, commentIDs []pri
 	if err != nil {
 		return nil, err
 	}
-	var comments []*model.ReportComment
+	var comments []*reportModel.ReportComment
 	if err := cursor.All(ctx, &comments); err != nil {
 		return nil, err
 	}
@@ -95,7 +95,7 @@ func (r *reportCommentRepository) GetCountsByRootID(ctx context.Context, rootID 
 	return count, nil
 }
 
-func (r *reportCommentRepository) GetByReportID(ctx context.Context, reportID uint) ([]*model.ReportComment, error) {
+func (r *reportCommentRepository) GetByReportID(ctx context.Context, reportID uint) ([]*reportModel.ReportComment, error) {
 	filter := bson.M{
 		"report_id": reportID,
 	}
@@ -103,14 +103,14 @@ func (r *reportCommentRepository) GetByReportID(ctx context.Context, reportID ui
 	if err != nil {
 		return nil, err
 	}
-	var comments []*model.ReportComment
+	var comments []*reportModel.ReportComment
 	if err := cursor.All(ctx, &comments); err != nil {
 		return nil, err
 	}
 	return comments, nil
 }
 
-func (r *reportCommentRepository) GetPaginatedRootByReportID(ctx context.Context, reportID uint, cursorID *primitive.ObjectID, limit int) ([]*model.ReportComment, error) {
+func (r *reportCommentRepository) GetPaginatedRootByReportID(ctx context.Context, reportID uint, cursorID *primitive.ObjectID, limit int) ([]*reportModel.ReportComment, error) {
 	filter := bson.M{
 		"report_id":         reportID,
 		"parent_comment_id": bson.M{"$exists": false},
@@ -134,14 +134,14 @@ func (r *reportCommentRepository) GetPaginatedRootByReportID(ctx context.Context
 	}
 	defer cursor.Close(ctx)
 
-	var comments []*model.ReportComment
+	var comments []*reportModel.ReportComment
 	if err := cursor.All(ctx, &comments); err != nil {
 		return nil, err
 	}
 	return comments, nil
 }
 
-func (r *reportCommentRepository) GetPaginatedRepliesByRootID(ctx context.Context, rootID primitive.ObjectID, cursorID *primitive.ObjectID, limit int) ([]*model.ReportComment, error) {
+func (r *reportCommentRepository) GetPaginatedRepliesByRootID(ctx context.Context, rootID primitive.ObjectID, cursorID *primitive.ObjectID, limit int) ([]*reportModel.ReportComment, error) {
 	filter := bson.M{
 		"thread_root_id": rootID,
 	}
@@ -162,7 +162,7 @@ func (r *reportCommentRepository) GetPaginatedRepliesByRootID(ctx context.Contex
 	}
 	defer cursor.Close(ctx)
 
-	var comments []*model.ReportComment
+	var comments []*reportModel.ReportComment
 	if err := cursor.All(ctx, &comments); err != nil {
 		return nil, err
 	}

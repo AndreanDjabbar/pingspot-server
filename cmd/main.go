@@ -9,13 +9,13 @@ import (
 	"pingspot/internal/infrastructure/database"
 	"pingspot/internal/infrastructure/redis"
 	"pingspot/internal/logger"
-	"pingspot/internal/outbox"
-	"pingspot/internal/repository"
 	"pingspot/internal/server"
 	"pingspot/internal/task"
 	"pingspot/internal/util"
 	asynqWorker "pingspot/internal/worker/asynq_worker"
 	cronWorker "pingspot/internal/worker/cron_worker"
+	outbox "pingspot/internal/infrastructure/outbox/service"
+	outboxRepository "pingspot/internal/infrastructure/outbox/repository"
 	"pingspot/migration"
 	"strconv"
 	"syscall"
@@ -84,7 +84,7 @@ func main() {
 		}
 	}
 
-	outboxRepo := repository.NewOutboxRepository(db)
+	outboxRepo := outboxRepository.NewOutboxRepository(db)
 	redisAddress := fmt.Sprintf("%s:%s", util.RedisHost(), util.RedisPort())
 	redisClient := asynq.NewClient(asynq.RedisClientOpt{Addr: redisAddress})
 	defer redisClient.Close()

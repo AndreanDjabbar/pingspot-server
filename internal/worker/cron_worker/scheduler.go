@@ -3,9 +3,10 @@ package cron_worker
 import (
 	reportRepo "pingspot/internal/domain/report_service/repository"
 	socialRepo "pingspot/internal/domain/social_service/repository"
+	userRepo "pingspot/internal/domain/user_service/repository"
 	"pingspot/internal/infrastructure/database"
 	"pingspot/internal/logger"
-	sharedRepo "pingspot/internal/repository"
+	outboxRepository "pingspot/internal/infrastructure/outbox/repository"
 	"pingspot/internal/task"
 
 	"github.com/hibiken/asynq"
@@ -17,12 +18,13 @@ func StartCron(client *asynq.Client) {
 	c := cron.New(cron.WithSeconds())
 	db := database.GetPostgresDB()
 	reportRepo := reportRepo.NewReportRepository(db)
+	userRepo := userRepo.NewUserRepository(db)
 	followRepo := socialRepo.NewFollowRepository(db)
-	outboxRepo := sharedRepo.NewOutboxRepository(db)
+	outboxRepo := outboxRepository.NewOutboxRepository(db)
 	tasksService := task.NewTaskService(client)
 	transactionManager := database.NewTransactionManager(db)
 
-	cronHandler := newCronHandler(transactionManager, reportRepo, tasksService, followRepo, outboxRepo)
+	cronHandler := newCronHandler(transactionManager, reportRepo, userRepo, tasksService, followRepo, outboxRepo)
 
 	_, err := c.AddFunc("0 0 11 * * *", func() {
 		err := cronHandler.checkPotentiallyResolvedReport()

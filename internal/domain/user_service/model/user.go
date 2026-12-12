@@ -27,5 +27,4 @@ type User struct {
     CreatedAt                  time.Time   `json:"createdAt" gorm:"autoCreateTime"`
     UpdatedAt                  time.Time   `json:"updatedAt" gorm:"autoUpdateTime"`
     SearchVector               string      `json:"-" gorm:"column:search_vector;->;-:migration"`
-    Reports                    []Report    `json:"reports,omitempty" gorm:"foreignKey:UserID"`
 }

@@ -4,15 +4,20 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	notificationDTO "pingspot/internal/domain/notification_service/dto"
+	notificationModel "pingspot/internal/domain/notification_service/model"
 	notificationRepo "pingspot/internal/domain/notification_service/repository"
+	notification_service "pingspot/internal/domain/notification_service/service"
+	reportModel "pingspot/internal/domain/report_service/model"
 	reportRepo "pingspot/internal/domain/report_service/repository"
 	socialRepo "pingspot/internal/domain/social_service/repository"
+	userModel "pingspot/internal/domain/user_service/model"
+	userRepo "pingspot/internal/domain/user_service/repository"
 	"pingspot/internal/infrastructure/database"
+	outboxRepository "pingspot/internal/infrastructure/outbox/repository"
+	outbox "pingspot/internal/infrastructure/outbox/service"
 	redisRepo "pingspot/internal/infrastructure/redis"
 	"pingspot/internal/logger"
-	"pingspot/internal/model"
-	"pingspot/internal/outbox"
-	sharedRepository "pingspot/internal/repository"
 	"pingspot/internal/task"
 	"pingspot/internal/util"
 	"time"
@@ -23,26 +28,30 @@ import (
 )
 
 type taskHandler struct {
-	txManager        database.TransactionManager
-	reportRepo       reportRepo.ReportRepository
-	notificationRepo notificationRepo.NotificationRepository
-	socialRepo       socialRepo.FollowRepository
-	cacheRepo        redisRepo.CacheRepository
-	outboxRepo       sharedRepository.OutboxRepository
+	txManager           database.TransactionManager
+	reportRepo          reportRepo.ReportRepository
+	notificationRepo    notificationRepo.NotificationRepository
+	socialRepo          socialRepo.FollowRepository
+	userRepo            userRepo.UserRepository
+	cacheRepo           redisRepo.CacheRepository
+	outboxRepo          outboxRepository.OutboxRepository
+	notificationService notification_service.NotificationService
 }
 
-func newTaskHandler(txManager database.TransactionManager, cacheRepo redisRepo.CacheRepository, reportRepo reportRepo.ReportRepository, notificationRepo notificationRepo.NotificationRepository, socialRepo socialRepo.FollowRepository, outboxRepo sharedRepository.OutboxRepository) *taskHandler {
+func newTaskHandler(txManager database.TransactionManager, cacheRepo redisRepo.CacheRepository, reportRepo reportRepo.ReportRepository, notificationRepo notificationRepo.NotificationRepository, socialRepo socialRepo.FollowRepository, userRepo userRepo.UserRepository, outboxRepo outboxRepository.OutboxRepository, notificationService notification_service.NotificationService) *taskHandler {
 	return &taskHandler{
-		txManager:        txManager,
-		reportRepo:       reportRepo,
-		notificationRepo: notificationRepo,
-		socialRepo:       socialRepo,
-		cacheRepo:        cacheRepo,
-		outboxRepo:       outboxRepo,
+		txManager:           txManager,
+		reportRepo:          reportRepo,
+		notificationRepo:    notificationRepo,
+		socialRepo:          socialRepo,
+		userRepo:            userRepo,
+		cacheRepo:           cacheRepo,
+		outboxRepo:          outboxRepo,
+		notificationService: notificationService,
 	}
 }
 
-func sendNotificationNewReportEmails(report model.Report, creator model.User, followers []model.User, reportLink string) error {
+func sendNotificationNewReportEmails(reportTitle string, reportID uint, creator userModel.User, followers []userModel.User, reportLink string) error {
 	for _, follower := range followers {
 		emailData := util.EmailData{
 			To:            follower.Email,
@@ -50,8 +59,8 @@ func sendNotificationNewReportEmails(report model.Report, creator model.User, fo
 			RecipientName: follower.Username,
 			EmailType:     util.EmailTypeNewReport,
 			TemplateData: map[string]any{
-				"ReportTitle": report.ReportTitle,
-				"ReportID":    report.ID,
+				"ReportTitle": reportTitle,
+				"ReportID":    reportID,
 				"UserName":    creator.Username,
 				"UserEmail":   creator.Email,
 				"ReportLink":  reportLink,
@@ -67,21 +76,21 @@ func sendNotificationNewReportEmails(report model.Report, creator model.User, fo
 	return nil
 }
 
-func sendNotificationReportCommentEmail(report model.Report, commenter model.User, reportLink string) error {
+func sendNotificationReportCommentEmail(reportTitle string, reportID uint, owner userModel.User, commenterUsername string, reportLink string) error {
 	emailData := util.EmailData{
-		To:            report.User.Email,
-		Subject:       fmt.Sprintf("New comment on your report: %s", report.ReportTitle),
-		RecipientName: report.User.Username,
+		To:            owner.Email,
+		Subject:       fmt.Sprintf("New comment on your report: %s", reportTitle),
+		RecipientName: owner.Username,
 		EmailType:     util.EmailTypeReportComment,
 		TemplateData: map[string]any{
-			"ReportTitle":   report.ReportTitle,
-			"ReportID":      report.ID,
-			"UserName":      report.User.Username,
-			"UserEmail":     report.User.Email,
-			"CommenterName": commenter.Username,
+			"ReportTitle":   reportTitle,
+			"ReportID":      reportID,
+			"UserName":      owner.Username,
+			"UserEmail":     owner.Email,
+			"CommenterName": commenterUsername,
 			"ReportLink":    reportLink,
 		},
-		DisabledNotifications: report.User.IsDisableEmailNotification,
+		DisabledNotifications: owner.IsDisableEmailNotification,
 		BodyTempate:           getReportCommentEmailTemplate(),
 	}
 
@@ -372,7 +381,7 @@ func (h *taskHandler) autoResolveReportHandler(ctx context.Context, t *asynq.Tas
 			if time.Since(lastUpdate) >= 20*time.Minute {
 				report.ReportStatus = "RESOLVED"
 				report.LastUpdatedProgressAt = util.Int64PtrOrNil(time.Now().Unix())
-				report.LastUpdatedBy = model.System
+				report.LastUpdatedBy = reportModel.System
 				if _, err := txReportRepo.Update(ctx, report); err != nil {
 					return fmt.Errorf("failed to update report: %w", err)
 				}
@@ -396,30 +405,27 @@ func (h *taskHandler) autoResolveReportHandler(ctx context.Context, t *asynq.Tas
 	return err
 }
 
-func (h *taskHandler) CreateNotificationHandler(ctx context.Context, t *asynq.Task) error {
+func (h *taskHandler) CreateNotificationHandler(
+	ctx context.Context,
+	t *asynq.Task,
+) error {
 	var payload task.CreateNotificationPayload
+
 	if err := json.Unmarshal(t.Payload(), &payload); err != nil {
 		return err
 	}
-	return h.txManager.Transaction(ctx, func(tx *gorm.DB) error {
-		txNotificationRepo := h.notificationRepo.WithTX(tx)
 
-		notification := &model.Notification{
-			UserID:      payload.UserID,
-			Title:       payload.Title,
-			Description: payload.Description,
-			EntityID:    payload.EntityID,
-			EntityType:  &payload.EntityType,
-			Category:    payload.Category,
-			Type:        payload.Type,
-			IsRead:      util.BoolPtrOrNil(false),
-		}
+	input := notificationDTO.CreateNotification{
+		UserID:      payload.UserID,
+		Title:       payload.Title,
+		Description: payload.Description,
+		EntityID:    payload.EntityID,
+		EntityType:  notificationModel.EntityType(payload.EntityType),
+		Category:    notificationModel.NotificationCategory(payload.Category),
+		Type:        notificationModel.NotificationType(payload.Type),
+	}
 
-		if err := txNotificationRepo.Create(ctx, notification); err != nil {
-			return fmt.Errorf("failed to create notification: %w", err)
-		}
-		return nil
-	})
+	return h.notificationService.CreateNotification(ctx, input)
 }
 
 func (h *taskHandler) SendFollowerReportNotificationHandler(ctx context.Context, t *asynq.Task) error {
@@ -428,33 +434,37 @@ func (h *taskHandler) SendFollowerReportNotificationHandler(ctx context.Context,
 		return fmt.Errorf("failed to unmarshal payload: %w", err)
 	}
 
-	followers, err := h.socialRepo.GetFollowersByUserID(ctx, payload.User.ID)
+	followers, err := h.socialRepo.GetFollowersByUserID(ctx, payload.UserID)
 	if err != nil {
 		return fmt.Errorf("failed to get followers: %w", err)
 	}
 
 	if len(followers) == 0 {
-		logger.Info("No followers found for user", zap.Int("user_id", int(payload.User.ID)))
+		logger.Info("No followers found for user", zap.Int("user_id", int(payload.UserID)))
 		return nil
+	}
+	followerUsers, err := h.userRepo.GetByIDs(ctx, followers)
+	if err != nil {
+		return fmt.Errorf("failed to get follower users: %w", err)
 	}
 
 	const cooldownDuration = 10 * time.Hour
 
 	var activeFollowerIDs []string
-	followerMap := make(map[string]model.User)
+	followerMap := make(map[string]userModel.User)
 
-	for _, follower := range followers {
+	for _, follower := range followerUsers {
 		if follower.IsDisableEmailNotification {
 			continue
 		}
 
 		idStr := fmt.Sprintf("%d", follower.ID)
 		activeFollowerIDs = append(activeFollowerIDs, idStr)
-		followerMap[idStr] = *follower
+		followerMap[idStr] = follower
 	}
 
 	if len(activeFollowerIDs) == 0 {
-		logger.Info("All followers have disabled email notifications", zap.Int("user_id", int(payload.User.ID)))
+		logger.Info("All followers have disabled email notifications", zap.Int("user_id", int(payload.UserID)))
 		return nil
 	}
 
@@ -462,7 +472,7 @@ func (h *taskHandler) SendFollowerReportNotificationHandler(ctx context.Context,
 		ctx,
 		"email:follower_new_report",
 		activeFollowerIDs,
-		fmt.Sprintf("%d", payload.User.ID),
+		fmt.Sprintf("%d", payload.UserID),
 		cooldownDuration,
 	)
 	if err != nil {
@@ -470,18 +480,23 @@ func (h *taskHandler) SendFollowerReportNotificationHandler(ctx context.Context,
 	}
 
 	if len(allowedFollowerIDs) == 0 {
-		logger.Info("No followers allowed to receive notification due to cooldown", zap.Int("user_id", int(payload.User.ID)))
+		logger.Info("No followers allowed to receive notification due to cooldown", zap.Int("user_id", int(payload.UserID)))
 		return nil
 	}
 
-	eligibleFollowers := make([]model.User, len(allowedFollowerIDs))
+	eligibleFollowers := make([]userModel.User, len(allowedFollowerIDs))
 	for i, idStr := range allowedFollowerIDs {
 		eligibleFollowers[i] = followerMap[idStr]
 	}
 
 	reportLink := fmt.Sprintf("%s/main/reports/%d", util.ClientURL(), payload.Report.ID)
 
-	if err := sendNotificationNewReportEmails(payload.Report, payload.User, eligibleFollowers, reportLink); err != nil {
+	creator, err := h.userRepo.GetByID(ctx, payload.UserID)
+	if err != nil {
+		return fmt.Errorf("failed to get report creator: %w", err)
+	}
+
+	if err := sendNotificationNewReportEmails(payload.Report.ReportTitle, payload.Report.ID, *creator, eligibleFollowers, reportLink); err != nil {
 		logger.Error("Failed to send report notification emails", zap.Error(err))
 		return fmt.Errorf("failed to send notification emails: %w", err)
 	}
@@ -496,7 +511,12 @@ func (h *taskHandler) SendReportCommentNotificationHandler(ctx context.Context, 
 		return fmt.Errorf("failed to unmarshal payload: %w", err)
 	}
 
-	if payload.Report.User.IsDisableEmailNotification {
+	owner, err := h.userRepo.GetByID(ctx, payload.Report.UserID)
+	if err != nil {
+		return fmt.Errorf("failed to get report owner: %w", err)
+	}
+
+	if owner.IsDisableEmailNotification {
 		logger.Info("Report owner has disabled email notifications", zap.Int("user_id", int(payload.Report.UserID)), zap.Int("report_id", int(payload.Report.ID)))
 		return nil
 	}
@@ -521,7 +541,7 @@ func (h *taskHandler) SendReportCommentNotificationHandler(ctx context.Context, 
 
 	reportLink := fmt.Sprintf("%s/main/reports/%d", util.ClientURL(), payload.Report.ID)
 
-	if err := sendNotificationReportCommentEmail(payload.Report, payload.Commenter, reportLink); err != nil {
+	if err := sendNotificationReportCommentEmail(payload.Report.ReportTitle, payload.Report.ID, *owner, payload.CommenterUsername, reportLink); err != nil {
 		logger.Error("Failed to send report comment notification emails", zap.Error(err))
 		return fmt.Errorf("failed to send report comment notification emails: %w", err)
 	}

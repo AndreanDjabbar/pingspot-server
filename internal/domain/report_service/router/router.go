@@ -9,7 +9,8 @@ import (
 	userRepository "pingspot/internal/domain/user_service/repository"
 	"pingspot/internal/infrastructure/database"
 	"pingspot/internal/middleware"
-	idempotentRepository "pingspot/internal/repository"
+	idempotentRepository "pingspot/internal/infrastructure/idempotency/repository"
+	outboxRepository "pingspot/internal/infrastructure/outbox/repository"
 	"pingspot/internal/task"
 	"pingspot/internal/util"
 	"time"
@@ -34,7 +35,7 @@ func RegisterReportRoutes(app *fiber.App) {
 	followRepo := socialRepository.NewFollowRepository(postgreDB)
 	reportCommentRepository := reportRepository.NewReportCommentRepository(mongoDB)
 	idempotencyRepo := idempotentRepository.NewIdempotencyRepository(postgreDB)
-	outboxRepo := idempotentRepository.NewOutboxRepository(postgreDB)
+	outboxRepo := outboxRepository.NewOutboxRepository(postgreDB)
 
 	redisAddress := fmt.Sprintf("%s:%s", util.RedisHost(), util.RedisPort())
 	client := asynq.NewClient(asynq.RedisClientOpt{Addr: redisAddress})

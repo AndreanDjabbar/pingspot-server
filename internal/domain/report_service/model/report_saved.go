@@ -3,7 +3,6 @@ package model
 type ReportSaved struct {
     ID        uint   `json:"id" gorm:"primaryKey"`
     UserID    uint   `json:"userId" gorm:"not null"`
-    User      User   `json:"user" gorm:"foreignKey:UserID;references:ID;constraint:OnUpdate:CASCADE,OnDelete:CASCADE"`
     CreatedAt int64  `json:"createdAt" gorm:"autoCreateTime"`
     ReportID  uint   `json:"reportId" gorm:"not null"`
     Report    Report `json:"report" gorm:"foreignKey:ReportID;references:ID;constraint:OnUpdate:CASCADE,OnDelete:CASCADE"`

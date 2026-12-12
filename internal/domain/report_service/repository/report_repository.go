@@ -3,7 +3,7 @@ package repository
 import (
 	"context"
 	"pingspot/internal/domain/report_service/dto"
-	"pingspot/internal/model"
+	reportModel "pingspot/internal/domain/report_service/model"
 	"regexp"
 	"strings"
 
@@ -12,21 +12,21 @@ import (
 
 type ReportRepository interface {
 	WithTX(tx *gorm.DB) ReportRepository
-	Create(ctx context.Context, report *model.Report, tx *gorm.DB) error
-	Update(ctx context.Context, report *model.Report) (*model.Report, error)
-	Delete(ctx context.Context, report *model.Report) (*model.Report, error)
-	GetByID(ctx context.Context, reportID uint) (*model.Report, error)
-	Get(ctx context.Context) (*[]model.Report, error)
-	GetByReportStatus(ctx context.Context, status ...string) (*[]model.Report, error)
+	Create(ctx context.Context, report *reportModel.Report, tx *gorm.DB) error
+	Update(ctx context.Context, report *reportModel.Report) (*reportModel.Report, error)
+	Delete(ctx context.Context, report *reportModel.Report) (*reportModel.Report, error)
+	GetByID(ctx context.Context, reportID uint) (*reportModel.Report, error)
+	Get(ctx context.Context) (*[]reportModel.Report, error)
+	GetByReportStatus(ctx context.Context, status ...string) (*[]reportModel.Report, error)
 	GetByReportStatusCount(ctx context.Context, status ...string) (map[string]int64, error)
-	GetByIDIsDeleted(ctx context.Context, reportID uint, isDeleted bool) (*model.Report, error)
-	GetByIsDeleted(ctx context.Context, isDeleted bool) ([]*model.Report, error)
-	GetByIsDeletedPaginated(ctx context.Context, limit, cursorID, userID uint, reportType, status, sortBy, hasProgress string, distance dto.Distance, isDeleted bool) (*[]model.Report, error)
-	GetPaginated(ctx context.Context, limit, cursorID uint, reportType, status, sortBy, hasProgress string, distance dto.Distance) (*[]model.Report, error)
+	GetByIDIsDeleted(ctx context.Context, reportID uint, isDeleted bool) (*reportModel.Report, error)
+	GetByIsDeleted(ctx context.Context, isDeleted bool) ([]*reportModel.Report, error)
+	GetByIsDeletedPaginated(ctx context.Context, limit, cursorID, userID uint, reportType, status, sortBy, hasProgress string, distance dto.Distance, isDeleted bool) (*[]reportModel.Report, error)
+	GetPaginated(ctx context.Context, limit, cursorID uint, reportType, status, sortBy, hasProgress string, distance dto.Distance) (*[]reportModel.Report, error)
 	GetByReportTypeCount(ctx context.Context) (*dto.TotalReportCount, error)
 	GetMonthlyReportCount(ctx context.Context) (map[string]int64, error)
-	FullTextSearchReport(ctx context.Context, searchQuery string, limit int) (*[]model.Report, error)
-	FullTextSearchReportPaginated(ctx context.Context, searchQuery string, limit int, cursorID uint) (*[]model.Report, error)
+	FullTextSearchReport(ctx context.Context, searchQuery string, limit int) (*[]reportModel.Report, error)
+	FullTextSearchReportPaginated(ctx context.Context, searchQuery string, limit int, cursorID uint) (*[]reportModel.Report, error)
 }
 
 type reportRepository struct {
@@ -49,7 +49,7 @@ func (r *reportRepository) GetByReportTypeCount(ctx context.Context) (*dto.Total
 		Total      int64
 	}
 
-	if err := r.db.WithContext(ctx).Model(&model.Report{}).
+	if err := r.db.WithContext(ctx).Model(&reportModel.Report{}).
 		Select("report_type, COUNT(*) as total").
 		Group("report_type").
 		Scan(&grouped).Error; err != nil {
@@ -99,7 +99,7 @@ func (r *reportRepository) GetByReportStatusCount(ctx context.Context, status ..
 		ReportStatus string
 		Count        int64
 	}
-	if err := r.db.WithContext(ctx).Model(&model.Report{}).
+	if err := r.db.WithContext(ctx).Model(&reportModel.Report{}).
 		Select("report_status, COUNT(*) AS count").
 		Where("report_status IN ?", status).
 		Group("report_status").
@@ -113,8 +113,8 @@ func (r *reportRepository) GetByReportStatusCount(ctx context.Context, status ..
 	return statusCounts, nil
 }
 
-func (r *reportRepository) FullTextSearchReport(ctx context.Context, searchQuery string, limit int) (*[]model.Report, error) {
-	var reports []model.Report
+func (r *reportRepository) FullTextSearchReport(ctx context.Context, searchQuery string, limit int) (*[]reportModel.Report, error) {
+	var reports []reportModel.Report
 
 	if strings.TrimSpace(searchQuery) == "" {
 		return &reports, nil
@@ -147,7 +147,7 @@ func (r *reportRepository) GetMonthlyReportCount(
 	}
 
 	err := r.db.WithContext(ctx).
-		Model(&model.Report{}).
+		Model(&reportModel.Report{}).
 		Select("to_char(to_timestamp(created_at), 'YYYY-MM') AS month, COUNT(*) AS count").
 		Group("month").
 		Order("month DESC").
@@ -165,8 +165,8 @@ func (r *reportRepository) GetMonthlyReportCount(
 	return monthlyCounts, nil
 }
 
-func (r *reportRepository) FullTextSearchReportPaginated(ctx context.Context, searchQuery string, limit int, cursorID uint) (*[]model.Report, error) {
-	var reports []model.Report
+func (r *reportRepository) FullTextSearchReportPaginated(ctx context.Context, searchQuery string, limit int, cursorID uint) (*[]reportModel.Report, error) {
+	var reports []reportModel.Report
 
 	if strings.TrimSpace(searchQuery) == "" {
 		return &reports, nil
@@ -201,11 +201,9 @@ func (r *reportRepository) FullTextSearchReportPaginated(ctx context.Context, se
 	return &reports, err
 }
 
-func (r *reportRepository) GetByReportStatus(ctx context.Context, status ...string) (*[]model.Report, error) {
-	var reports []model.Report
+func (r *reportRepository) GetByReportStatus(ctx context.Context, status ...string) (*[]reportModel.Report, error) {
+	var reports []reportModel.Report
 	if err := r.db.WithContext(ctx).
-		Preload("User").
-		Preload("User.Profile").
 		Where("report_status IN ?", status).
 		Find(&reports).Error; err != nil {
 		return nil, err
@@ -213,17 +211,16 @@ func (r *reportRepository) GetByReportStatus(ctx context.Context, status ...stri
 	return &reports, nil
 }
 
-func (r *reportRepository) Create(ctx context.Context, report *model.Report, tx *gorm.DB) error {
+func (r *reportRepository) Create(ctx context.Context, report *reportModel.Report, tx *gorm.DB) error {
 	if tx != nil {
 		return tx.WithContext(ctx).Create(report).Error
 	}
 	return r.db.WithContext(ctx).Create(report).Error
 }
 
-func (r *reportRepository) Get(ctx context.Context) (*[]model.Report, error) {
-	var reports []model.Report
+func (r *reportRepository) Get(ctx context.Context) (*[]reportModel.Report, error) {
+	var reports []reportModel.Report
 	if err := r.db.WithContext(ctx).
-		Preload("User.Profile").
 		Preload("ReportLocation").
 		Preload("ReportImages").
 		Preload("ReportReactions").
@@ -238,9 +235,9 @@ func (r *reportRepository) Get(ctx context.Context) (*[]model.Report, error) {
 	return &reports, nil
 }
 
-func (r *reportRepository) GetPaginated(ctx context.Context, limit, cursorID uint, reportType, status, sortBy, hasProgress string, distance dto.Distance) (*[]model.Report, error) {
+func (r *reportRepository) GetPaginated(ctx context.Context, limit, cursorID uint, reportType, status, sortBy, hasProgress string, distance dto.Distance) (*[]reportModel.Report, error) {
 	var reportIDs []int64
-	var reports []model.Report
+	var reports []reportModel.Report
 
 	subQuery := r.db.WithContext(ctx).Table("reports")
 
@@ -321,7 +318,6 @@ func (r *reportRepository) GetPaginated(ctx context.Context, limit, cursorID uin
 	}
 
 	query := r.db.
-		Preload("User.Profile").
 		Preload("ReportLocation").
 		Preload("ReportImages").
 		Preload("ReportReactions").
@@ -344,10 +340,9 @@ func (r *reportRepository) GetPaginated(ctx context.Context, limit, cursorID uin
 
 	return &reports, nil
 }
-
-func (r *reportRepository) GetByIsDeletedPaginated(ctx context.Context, limit, cursorID, userID uint, reportType, status, sortBy, hasProgress string, distance dto.Distance, isDeleted bool) (*[]model.Report, error) {
+func (r *reportRepository) GetByIsDeletedPaginated(ctx context.Context, limit, cursorID, userID uint, reportType, status, sortBy, hasProgress string, distance dto.Distance, isDeleted bool) (*[]reportModel.Report, error) {
 	var reportIDs []int64
-	var reports []model.Report
+	var reports []reportModel.Report
 
 	subQuery := r.db.WithContext(ctx).Table("reports")
 
@@ -432,7 +427,6 @@ func (r *reportRepository) GetByIsDeletedPaginated(ctx context.Context, limit, c
 	}
 
 	query := r.db.WithContext(ctx).
-		Preload("User.Profile").
 		Preload("ReportLocation").
 		Preload("ReportImages").
 		Preload("ReportReactions").
@@ -457,25 +451,24 @@ func (r *reportRepository) GetByIsDeletedPaginated(ctx context.Context, limit, c
 	return &reports, nil
 }
 
-func (r *reportRepository) Update(ctx context.Context, report *model.Report) (*model.Report, error) {
+func (r *reportRepository) Update(ctx context.Context, report *reportModel.Report) (*reportModel.Report, error) {
 	if err := r.db.WithContext(ctx).Save(report).Error; err != nil {
 		return nil, err
 	}
 	return report, nil
 }
 
-func (r *reportRepository) Delete(ctx context.Context, report *model.Report) (*model.Report, error) {
+func (r *reportRepository) Delete(ctx context.Context, report *reportModel.Report) (*reportModel.Report, error) {
 	if err := r.db.WithContext(ctx).Delete(report).Error; err != nil {
 		return nil, err
 	}
 	return report, nil
 }
 
-func (r *reportRepository) GetByIDIsDeleted(ctx context.Context, reportID uint, isDeleted bool) (*model.Report, error) {
-	var report model.Report
+func (r *reportRepository) GetByIDIsDeleted(ctx context.Context, reportID uint, isDeleted bool) (*reportModel.Report, error) {
+	var report reportModel.Report
 
 	if err := r.db.WithContext(ctx).
-		Preload("User.Profile").
 		Preload("ReportLocation").
 		Preload("ReportImages").
 		Preload("ReportReactions").
@@ -492,11 +485,10 @@ func (r *reportRepository) GetByIDIsDeleted(ctx context.Context, reportID uint, 
 	return &report, nil
 }
 
-func (r *reportRepository) GetByIsDeleted(ctx context.Context, isDeleted bool) ([]*model.Report, error) {
-	var report []*model.Report
+func (r *reportRepository) GetByIsDeleted(ctx context.Context, isDeleted bool) ([]*reportModel.Report, error) {
+	var report []*reportModel.Report
 
 	if err := r.db.WithContext(ctx).
-		Preload("User.Profile").
 		Preload("ReportLocation").
 		Preload("ReportImages").
 		Preload("ReportReactions").
@@ -513,11 +505,10 @@ func (r *reportRepository) GetByIsDeleted(ctx context.Context, isDeleted bool) (
 	return report, nil
 }
 
-func (r *reportRepository) GetByID(ctx context.Context, reportID uint) (*model.Report, error) {
-	var report model.Report
+func (r *reportRepository) GetByID(ctx context.Context, reportID uint) (*reportModel.Report, error) {
+	var report reportModel.Report
 
 	if err := r.db.WithContext(ctx).
-		Preload("User.Profile").
 		Preload("ReportLocation").
 		Preload("ReportImages").
 		Preload("ReportReactions").

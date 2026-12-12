@@ -2,15 +2,15 @@ package repository
 
 import (
 	"context"
-	"pingspot/internal/model"
+	reportModel "pingspot/internal/domain/report_service/model"
 
 	"gorm.io/gorm"
 )
 
 type ReportProgressRepository interface {
 	WithTX(tx *gorm.DB) ReportProgressRepository
-	Create(ctx context.Context, progress *model.ReportProgress) (*model.ReportProgress, error)
-	GetByReportID(ctx context.Context, reportID uint) ([]model.ReportProgress, error)
+	Create(ctx context.Context, progress *reportModel.ReportProgress) (*reportModel.ReportProgress, error)
+	GetByReportID(ctx context.Context, reportID uint) ([]reportModel.ReportProgress, error)
 }
 
 type reporProgressRepository struct {
@@ -27,16 +27,16 @@ func (r *reporProgressRepository) WithTX(tx *gorm.DB) ReportProgressRepository {
 	}
 }
 
-func (r *reporProgressRepository) Create(ctx context.Context, progress *model.ReportProgress) (*model.ReportProgress, error) {
+func (r *reporProgressRepository) Create(ctx context.Context, progress *reportModel.ReportProgress) (*reportModel.ReportProgress, error) {
 	if err := r.db.WithContext(ctx).Create(progress).Error; err != nil {
 		return nil, err
 	}
 	return progress, nil
 }
 
-func (r *reporProgressRepository) GetByReportID(ctx context.Context, reportID uint) ([]model.ReportProgress, error) {
-	var progresses []model.ReportProgress
-	if err := r.db.WithContext(ctx).Where("report_id = ?", reportID).Preload("User").Find(&progresses).Error; err != nil {
+func (r *reporProgressRepository) GetByReportID(ctx context.Context, reportID uint) ([]reportModel.ReportProgress, error) {
+	var progresses []reportModel.ReportProgress
+	if err := r.db.WithContext(ctx).Where("report_id = ?", reportID).Find(&progresses).Error; err != nil {
 		return nil, err
 	}
 	return progresses, nil

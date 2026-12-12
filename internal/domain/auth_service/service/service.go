@@ -10,7 +10,6 @@ import (
 	"pingspot/internal/infrastructure/database"
 	redisRepo "pingspot/internal/infrastructure/redis"
 	"pingspot/internal/logger"
-	"pingspot/internal/model"
 	"pingspot/internal/util"
 	"strconv"
 	"strings"
@@ -345,7 +344,7 @@ func NewAuthService(
 	}
 }
 
-func (s *AuthService) Register(ctx context.Context, req dto.RegisterRequest, isVerified bool) (*model.User, error) {
+func (s *AuthService) Register(ctx context.Context, req dto.RegisterRequest, isVerified bool) (*dto.AuthUser, error) {
 	requestID := util.GetRequestID(ctx)
 	logger.Info("Registering new user",
 		zap.String("request_id", requestID),
@@ -353,7 +352,7 @@ func (s *AuthService) Register(ctx context.Context, req dto.RegisterRequest, isV
 		zap.String("provider", req.Provider),
 	)
 
-	_, err := s.userRepo.GetByEmail(ctx, req.Email)
+	_, err := s.userRepo.GetAuthUserByEmail(ctx, req.Email)
 	if err == nil {
 		return nil, util.New(400, "EMAIL_ALREADY_REGISTERED", "Email already registered", "", nil)
 	}
@@ -366,28 +365,27 @@ func (s *AuthService) Register(ctx context.Context, req dto.RegisterRequest, isV
 		return nil, util.New(500, "PASSWORD_HASH_FAILED", "Failed to hash password", err.Error(), nil)
 	}
 
-	user := model.User{
+	user := dto.AuthUser{
 		Username:   req.Username,
 		Email:      req.Email,
 		Password:   &hashedPassword,
 		FullName:   req.FullName,
-		Provider:   model.Provider(req.Provider),
+		Provider:   req.Provider,
 		ProviderID: req.ProviderID,
 		IsVerified: isVerified,
 	}
 
-	var createdUser *model.User
+	var createdUser *dto.AuthUser
 	err = s.txManager.Transaction(ctx, func(tx *gorm.DB) error {
 		txUserRepo := s.userRepo.WithTX(tx)
 		txUserProfileRepo := s.userProfileRepo.WithTX(tx)
 
-		createdUser, err = txUserRepo.Create(ctx, &user)
+		createdUser, err = txUserRepo.CreateAuthUser(ctx, &user)
 		if err != nil {
 			return util.New(500, "USER_CREATE_FAILED", "Failed to create user", err.Error(), nil)
 		}
 
-		newProfile := model.UserProfile{UserID: createdUser.ID}
-		if _, err := txUserProfileRepo.Create(ctx, &newProfile); err != nil {
+		if err := txUserProfileRepo.CreateForUser(ctx, createdUser.ID); err != nil {
 			return util.New(500, "PROFILE_CREATE_FAILED", "Failed to create user profile", err.Error(), nil)
 		}
 		return nil
@@ -409,19 +407,19 @@ func (s *AuthService) Register(ctx context.Context, req dto.RegisterRequest, isV
 	return createdUser, nil
 }
 
-func (s *AuthService) Login(ctx context.Context, req dto.LoginRequest) (*model.User, string, string, error) {
+func (s *AuthService) Login(ctx context.Context, req dto.LoginRequest) (*dto.AuthUser, string, string, error) {
 	requestID := util.GetRequestID(ctx)
 	logger.Info("User login attempt",
 		zap.String("request_id", requestID),
 		zap.String("email or username", req.EmailOrUsername),
 	)
 
-	user, err := s.userRepo.GetByEmailOrUsername(ctx, req.EmailOrUsername)
+	user, err := s.userRepo.GetAuthUserByEmailOrUsername(ctx, req.EmailOrUsername)
 	if err != nil {
 		return nil, "", "", util.New(401, "INVALID_CREDENTIALS", "Incorrect email or password", err.Error(), nil)
 	}
 
-	if model.Provider(req.Provider) == model.ProviderEmail {
+	if req.Provider == "EMAIL" {
 		if !util.CheckHashString(req.Password, *user.Password) {
 			return nil, "", "", util.New(401, "INVALID_CREDENTIALS", "Incorrect email or password", "", nil)
 		}
@@ -475,11 +473,11 @@ func (s *AuthService) Login(ctx context.Context, req dto.LoginRequest) (*model.U
 	refreshToken := util.GenerateRefreshToken(user.ID, refreshTokenID)
 	hashedRefreshToken := util.HashSHA256String(refreshToken)
 
-	var userSession *model.UserSession
+	var userSession *dto.AuthSession
 	err = s.txManager.Transaction(ctx, func(tx *gorm.DB) error {
 		txUserSessionRepo := s.userSessionRepo.WithTX(tx)
 
-		userSession, err = txUserSessionRepo.Create(ctx, &model.UserSession{
+		userSession, err = txUserSessionRepo.CreateDTO(ctx, &dto.AuthSession{
 			UserID:             user.ID,
 			ExpiresAt:          time.Now().Add(getRefreshTokenDuration()).Unix(),
 			IsActive:           true,
@@ -575,7 +573,7 @@ func (s *AuthService) RefreshToken(ctx context.Context, refreshToken string) (st
 		}
 	}
 
-	userSession, err := s.userSessionRepo.GetByRefreshTokenID(ctx, refreshTokenID)
+	userSession, err := s.userSessionRepo.GetByRefreshTokenIDDTO(ctx, refreshTokenID)
 	if err != nil {
 		return "", "", util.New(401, "USER_SESSION_NOT_FOUND", "User session not found", err.Error(), nil)
 	}
@@ -596,7 +594,7 @@ func (s *AuthService) RefreshToken(ctx context.Context, refreshToken string) (st
 		return "", "", util.New(401, "SESSION_USER_MISMATCH", "Session does not match the user", "", nil)
 	}
 
-	user, err := s.userRepo.GetByID(ctx, userID)
+	user, err := s.userRepo.GetAuthUserByID(ctx, userID)
 	if err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return "", "", util.New(404, "USER_NOT_FOUND", "User not found", err.Error(), nil)
@@ -622,7 +620,7 @@ func (s *AuthService) RefreshToken(ctx context.Context, refreshToken string) (st
 	err = s.txManager.Transaction(ctx, func(tx *gorm.DB) error {
 		txUserSessionRepo := s.userSessionRepo.WithTX(tx)
 
-		if err := txUserSessionRepo.Update(ctx, userSession); err != nil {
+		if err := txUserSessionRepo.UpdateDTO(ctx, userSession); err != nil {
 			return util.New(500, "SESSION_UPDATE_FAILED", "Failed to update session", err.Error(), nil)
 		}
 		return nil
@@ -681,7 +679,7 @@ func (s *AuthService) Logout(ctx context.Context, refreshToken string) error {
 	}
 	userID := uint(userIDFloat)
 
-	userSession, err := s.userSessionRepo.GetByRefreshTokenID(ctx, refreshTokenID)
+	userSession, err := s.userSessionRepo.GetByRefreshTokenIDDTO(ctx, refreshTokenID)
 	if err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return util.New(401, "USER_SESSION_NOT_FOUND", "User session not found", err.Error(), nil)
@@ -715,7 +713,7 @@ func (s *AuthService) Logout(ctx context.Context, refreshToken string) error {
 	err = s.txManager.Transaction(ctx, func(tx *gorm.DB) error {
 		txUserSessionRepo := s.userSessionRepo.WithTX(tx)
 
-		if err := txUserSessionRepo.Update(ctx, userSession); err != nil {
+		if err := txUserSessionRepo.UpdateDTO(ctx, userSession); err != nil {
 			return util.New(500, "USER_SESSION_UPDATE_FAILED", "Failed to update user session", err.Error(), nil)
 		}
 		return nil
@@ -743,8 +741,8 @@ func (s *AuthService) Logout(ctx context.Context, refreshToken string) error {
 	return nil
 }
 
-func (s *AuthService) VerifyUser(ctx context.Context, userID uint) (*model.User, error) {
-	user, err := s.userRepo.GetByID(ctx, userID)
+func (s *AuthService) VerifyUser(ctx context.Context, userID uint) (*dto.AuthUser, error) {
+	user, err := s.userRepo.GetAuthUserByID(ctx, userID)
 	if err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return nil, util.New(404, "USER_NOT_FOUND", "User not found", err.Error(), nil)
@@ -758,15 +756,15 @@ func (s *AuthService) VerifyUser(ctx context.Context, userID uint) (*model.User,
 
 	user.IsVerified = true
 
-	if err := s.userRepo.Save(ctx, user); err != nil {
+	if err := s.userRepo.SaveAuthUser(ctx, user); err != nil {
 		return nil, util.New(500, "USER_SAVE_FAILED", "Failed to save user data", err.Error(), nil)
 	}
 
 	return user, nil
 }
 
-func (s *AuthService) UpdateUserByEmail(ctx context.Context, email string, updatedUser *model.User) (*model.User, error) {
-	_, err := s.userRepo.GetByEmail(ctx, email)
+func (s *AuthService) UpdateUserByEmail(ctx context.Context, email string, updatedUser *dto.AuthUser) (*dto.AuthUser, error) {
+	_, err := s.userRepo.GetAuthUserByEmail(ctx, email)
 	if err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return nil, util.New(404, "USER_NOT_FOUND", "User not found", err.Error(), nil)
@@ -774,7 +772,7 @@ func (s *AuthService) UpdateUserByEmail(ctx context.Context, email string, updat
 		return nil, util.New(500, "USER_FETCH_FAILED", "Failed to find user", err.Error(), nil)
 	}
 
-	user, err := s.userRepo.UpdateByEmail(ctx, email, updatedUser)
+	user, err := s.userRepo.UpdateAuthUserByEmail(ctx, email, updatedUser)
 	if err != nil {
 		return nil, util.New(500, "USER_UPDATE_FAILED", "Failed to update user", err.Error(), nil)
 	}
@@ -782,8 +780,8 @@ func (s *AuthService) UpdateUserByEmail(ctx context.Context, email string, updat
 	return user, nil
 }
 
-func (s *AuthService) GetUserByEmail(ctx context.Context, email string) (*model.User, error) {
-	user, err := s.userRepo.GetByEmail(ctx, email)
+func (s *AuthService) GetUserByEmail(ctx context.Context, email string) (*dto.AuthUser, error) {
+	user, err := s.userRepo.GetAuthUserByEmail(ctx, email)
 	if err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return nil, nil
@@ -794,7 +792,7 @@ func (s *AuthService) GetUserByEmail(ctx context.Context, email string) (*model.
 }
 
 func (s *AuthService) ForgotPasswordEmailVerification(ctx context.Context, req dto.ForgotPasswordEmailVerificationRequest) error {
-	user, err := s.userRepo.GetByEmail(ctx, req.Email)
+	user, err := s.userRepo.GetAuthUserByEmail(ctx, req.Email)
 	if err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return util.New(404, "USER_NOT_FOUND", "User not found", err.Error(), nil)
@@ -837,7 +835,7 @@ func (s *AuthService) ForgotPasswordEmailVerification(ctx context.Context, req d
 	return util.New(404, "USER_NOT_FOUND", "User not found", "", nil)
 }
 
-func (s *AuthService) SendRegistrationVerificationEmail(ctx context.Context, user *model.User) error {
+func (s *AuthService) SendRegistrationVerificationEmail(ctx context.Context, user *dto.AuthUser) error {
 	randomCode1, err := util.GenerateRandomCode(150)
 	if err != nil {
 		logger.Error("Failed to generate random code 1", zap.Error(err))
@@ -873,7 +871,7 @@ func (s *AuthService) SendRegistrationVerificationEmail(ctx context.Context, use
 	return nil
 }
 
-func (s *AuthService) VerifyRegistrationCode(ctx context.Context, code1, code2 string, userID uint) (*model.User, error) {
+func (s *AuthService) VerifyRegistrationCode(ctx context.Context, code1, code2 string, userID uint) (*dto.AuthUser, error) {
 	redisKey := fmt.Sprintf("link:%d", userID)
 	linkData, err := s.redisRepo.Get(ctx, redisKey)
 	if err != nil {

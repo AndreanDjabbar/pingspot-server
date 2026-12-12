@@ -3,7 +3,8 @@ package repository
 import (
 	"context"
 	"fmt"
-	"pingspot/internal/model"
+	authDTO "pingspot/internal/domain/auth_service/dto"
+	userModel "pingspot/internal/domain/user_service/model"
 	"regexp"
 	"strings"
 
@@ -12,19 +13,25 @@ import (
 
 type UserRepository interface {
 	WithTX(tx *gorm.DB) UserRepository
-	UpdateByEmail(ctx context.Context, email string, updatedUser *model.User) (*model.User, error)
-	GetByID(ctx context.Context, userID uint) (*model.User, error)
-	GetByEmailOrUsername(ctx context.Context, emailOrUsername string) (*model.User, error)
-	GetByIDs(ctx context.Context, userIDs []uint) ([]model.User, error)
-	GetByEmail(ctx context.Context, email string) (*model.User, error)
-	GetByUsername(ctx context.Context, username string) (*model.User, error)
-	Save(ctx context.Context, user *model.User) error
-	Create(ctx context.Context, user *model.User) (*model.User, error)
-	Update(ctx context.Context, user *model.User) (*model.User, error)
-	FullTextSearchUsers(ctx context.Context, query string, limit int) (*[]model.User, error)
-	FullTextSearchUsersPaginated(ctx context.Context, searchQuery string, limit int, cursorID uint, verified bool) (*[]model.User, error)
+	UpdateByEmail(ctx context.Context, email string, updatedUser *userModel.User) (*userModel.User, error)
+	GetByID(ctx context.Context, userID uint) (*userModel.User, error)
+	GetByEmailOrUsername(ctx context.Context, emailOrUsername string) (*userModel.User, error)
+	GetByIDs(ctx context.Context, userIDs []uint) ([]userModel.User, error)
+	GetByEmail(ctx context.Context, email string) (*userModel.User, error)
+	GetAuthUserByEmail(ctx context.Context, email string) (*authDTO.AuthUser, error)
+	GetAuthUserByEmailOrUsername(ctx context.Context, emailOrUsername string) (*authDTO.AuthUser, error)
+	GetAuthUserByID(ctx context.Context, userID uint) (*authDTO.AuthUser, error)
+	CreateAuthUser(ctx context.Context, user *authDTO.AuthUser) (*authDTO.AuthUser, error)
+	SaveAuthUser(ctx context.Context, user *authDTO.AuthUser) error
+	UpdateAuthUserByEmail(ctx context.Context, email string, updatedUser *authDTO.AuthUser) (*authDTO.AuthUser, error)
+	GetByUsername(ctx context.Context, username string) (*userModel.User, error)
+	Save(ctx context.Context, user *userModel.User) error
+	Create(ctx context.Context, user *userModel.User) (*userModel.User, error)
+	Update(ctx context.Context, user *userModel.User) (*userModel.User, error)
+	FullTextSearchUsers(ctx context.Context, query string, limit int) (*[]userModel.User, error)
+	FullTextSearchUsersPaginated(ctx context.Context, searchQuery string, limit int, cursorID uint, verified bool) (*[]userModel.User, error)
 	UpdateFullName(ctx context.Context, userID uint, fullName string) error
-	Get(ctx context.Context) (*[]model.User, error)
+	Get(ctx context.Context) (*[]userModel.User, error)
 	GetByUserGenderCount(ctx context.Context) (map[string]int64, error)
 	GetMonthlyUserCounts(ctx context.Context) (map[string]int64, error)
 	GetUsersCount(ctx context.Context) (int64, error)
@@ -39,13 +46,13 @@ func NewUserRepository(db *gorm.DB) UserRepository {
 }
 
 func (r *userRepository) WithTX(tx *gorm.DB) UserRepository {
-    return &userRepository{
-        db: tx,
-    }
+	return &userRepository{
+		db: tx,
+	}
 }
 
-func (r *userRepository) Get(ctx context.Context) (*[]model.User, error) {
-	var users []model.User
+func (r *userRepository) Get(ctx context.Context) (*[]userModel.User, error) {
+	var users []userModel.User
 	if err := r.db.WithContext(ctx).Find(&users).Error; err != nil {
 		return nil, err
 	}
@@ -56,14 +63,14 @@ func (r *userRepository) GetUsersCount(ctx context.Context) (int64, error) {
 	var count int64
 	if err := r.db.WithContext(ctx).
 		Preload("Profile").
-		Model(&model.User{}).
+		Model(&userModel.User{}).
 		Count(&count).Error; err != nil {
 		return 0, err
 	}
 	return count, nil
 }
 
-func (r *userRepository) Update(ctx context.Context, user *model.User) (*model.User, error) {
+func (r *userRepository) Update(ctx context.Context, user *userModel.User) (*userModel.User, error) {
 	if err := r.db.WithContext(ctx).Save(user).Error; err != nil {
 		return nil, err
 	}
@@ -76,7 +83,7 @@ func (r *userRepository) GetByUserGenderCount(ctx context.Context) (map[string]i
 		Count  int64
 	}
 	err := r.db.WithContext(ctx).
-		Model(&model.UserProfile{}).
+		Model(&userModel.UserProfile{}).
 		Select("gender, COUNT(*) as count").
 		Group("gender").
 		Scan(&results).Error
@@ -97,7 +104,7 @@ func (r *userRepository) GetMonthlyUserCounts(ctx context.Context) (map[string]i
 		Count int64
 	}
 	err := r.db.WithContext(ctx).
-		Model(&model.User{}).
+		Model(&userModel.User{}).
 		Select("to_char(created_at, 'YYYY-MM') as month, COUNT(*) as count").
 		Group("month").
 		Order("month").
@@ -112,8 +119,8 @@ func (r *userRepository) GetMonthlyUserCounts(ctx context.Context) (map[string]i
 	return monthlyCountMap, nil
 }
 
-func (r *userRepository) FullTextSearchUsers(ctx context.Context, searchQuery string, limit int) (*[]model.User, error) {
-	var users []model.User
+func (r *userRepository) FullTextSearchUsers(ctx context.Context, searchQuery string, limit int) (*[]userModel.User, error) {
+	var users []userModel.User
 
 	if strings.TrimSpace(searchQuery) == "" {
 		return &users, nil
@@ -135,8 +142,8 @@ func (r *userRepository) FullTextSearchUsers(ctx context.Context, searchQuery st
 	return &users, err
 }
 
-func (r *userRepository) FullTextSearchUsersPaginated(ctx context.Context, searchQuery string, limit int, cursorID uint, verified bool) (*[]model.User, error) {
-	var users []model.User
+func (r *userRepository) FullTextSearchUsersPaginated(ctx context.Context, searchQuery string, limit int, cursorID uint, verified bool) (*[]userModel.User, error) {
+	var users []userModel.User
 
 	searchQuery = strings.TrimSpace(searchQuery)
 
@@ -176,8 +183,8 @@ func (r *userRepository) FullTextSearchUsersPaginated(ctx context.Context, searc
 	return &users, err
 }
 
-func (r *userRepository) GetByIDs(ctx context.Context, userIDs []uint) ([]model.User, error) {
-	var users []model.User
+func (r *userRepository) GetByIDs(ctx context.Context, userIDs []uint) ([]userModel.User, error) {
+	var users []userModel.User
 	if err := r.db.WithContext(ctx).
 		Preload("Profile").
 		Where("id IN ?", userIDs).Find(&users).Error; err != nil {
@@ -186,59 +193,140 @@ func (r *userRepository) GetByIDs(ctx context.Context, userIDs []uint) ([]model.
 	return users, nil
 }
 
-func (r *userRepository) GetByEmail(ctx context.Context, email string) (*model.User, error) {
-	var user model.User
+func (r *userRepository) GetAuthUserByEmail(ctx context.Context, email string) (*authDTO.AuthUser, error) {
+	user, err := r.GetByEmail(ctx, email)
+	if err != nil {
+		return nil, err
+	}
+	return toAuthUserDTO(user), nil
+}
+
+func (r *userRepository) GetAuthUserByEmailOrUsername(ctx context.Context, emailOrUsername string) (*authDTO.AuthUser, error) {
+	user, err := r.GetByEmailOrUsername(ctx, emailOrUsername)
+	if err != nil {
+		return nil, err
+	}
+	return toAuthUserDTO(user), nil
+}
+
+func (r *userRepository) GetAuthUserByID(ctx context.Context, userID uint) (*authDTO.AuthUser, error) {
+	user, err := r.GetByID(ctx, userID)
+	if err != nil {
+		return nil, err
+	}
+	return toAuthUserDTO(user), nil
+}
+
+func (r *userRepository) CreateAuthUser(ctx context.Context, user *authDTO.AuthUser) (*authDTO.AuthUser, error) {
+	created, err := r.Create(ctx, &userModel.User{
+		Username:                   user.Username,
+		Email:                      user.Email,
+		Password:                   user.Password,
+		FullName:                   user.FullName,
+		Provider:                   userModel.Provider(user.Provider),
+		IsVerified:                 user.IsVerified,
+		ProviderID:                 user.ProviderID,
+		IsDisableEmailNotification: user.IsDisableEmailNotification,
+	})
+	if err != nil {
+		return nil, err
+	}
+	return toAuthUserDTO(created), nil
+}
+
+func (r *userRepository) SaveAuthUser(ctx context.Context, user *authDTO.AuthUser) error {
+	current, err := r.GetByID(ctx, user.ID)
+	if err != nil {
+		return err
+	}
+	current.IsVerified = user.IsVerified
+	return r.Save(ctx, current)
+}
+
+func (r *userRepository) UpdateAuthUserByEmail(ctx context.Context, email string, user *authDTO.AuthUser) (*authDTO.AuthUser, error) {
+	updated, err := r.UpdateByEmail(ctx, email, &userModel.User{
+		Username:                   user.Username,
+		Email:                      user.Email,
+		Password:                   user.Password,
+		FullName:                   user.FullName,
+		Provider:                   userModel.Provider(user.Provider),
+		IsVerified:                 user.IsVerified,
+		ProviderID:                 user.ProviderID,
+		IsDisableEmailNotification: user.IsDisableEmailNotification,
+	})
+	if err != nil {
+		return nil, err
+	}
+	return toAuthUserDTO(updated), nil
+}
+
+func toAuthUserDTO(user *userModel.User) *authDTO.AuthUser {
+	return &authDTO.AuthUser{
+		ID:                         user.ID,
+		Username:                   user.Username,
+		Email:                      user.Email,
+		Password:                   user.Password,
+		FullName:                   user.FullName,
+		Provider:                   string(user.Provider),
+		IsVerified:                 user.IsVerified,
+		ProviderID:                 user.ProviderID,
+		IsDisableEmailNotification: user.IsDisableEmailNotification,
+	}
+}
+
+func (r *userRepository) GetByEmail(ctx context.Context, email string) (*userModel.User, error) {
+	var user userModel.User
 	if err := r.db.WithContext(ctx).Where("email = ?", email).First(&user).Error; err != nil {
 		return nil, err
 	}
 	return &user, nil
 }
 
-func (r *userRepository) GetByEmailOrUsername(ctx context.Context, emailOrUsername string) (*model.User, error) {
-	var user model.User
+func (r *userRepository) GetByEmailOrUsername(ctx context.Context, emailOrUsername string) (*userModel.User, error) {
+	var user userModel.User
 	if err := r.db.WithContext(ctx).Where("email = ? OR username = ?", emailOrUsername, emailOrUsername).First(&user).Error; err != nil {
 		return nil, err
 	}
 	return &user, nil
 }
 
-func (r *userRepository) GetByUsername(ctx context.Context, username string) (*model.User, error) {
-	var user model.User
+func (r *userRepository) GetByUsername(ctx context.Context, username string) (*userModel.User, error) {
+	var user userModel.User
 	if err := r.db.WithContext(ctx).Preload("Profile").Where("username = ?", username).First(&user).Error; err != nil {
 		return nil, err
 	}
 	return &user, nil
 }
 
-func (r *userRepository) UpdateByEmail(ctx context.Context, email string, updatedUser *model.User) (*model.User, error) {
-	var user model.User
+func (r *userRepository) UpdateByEmail(ctx context.Context, email string, updatedUser *userModel.User) (*userModel.User, error) {
+	var user userModel.User
 	if err := r.db.WithContext(ctx).Model(&user).Where("email = ?", email).Updates(updatedUser).Error; err != nil {
 		return nil, err
 	}
 	return &user, nil
 }
 
-func (r *userRepository) GetByID(ctx context.Context, userID uint) (*model.User, error) {
-	var user model.User
+func (r *userRepository) GetByID(ctx context.Context, userID uint) (*userModel.User, error) {
+	var user userModel.User
 	if err := r.db.WithContext(ctx).Preload("Profile").First(&user, userID).Error; err != nil {
 		return nil, err
 	}
 	return &user, nil
 }
 
-func (r *userRepository) Create(ctx context.Context, user *model.User) (*model.User, error) {
+func (r *userRepository) Create(ctx context.Context, user *userModel.User) (*userModel.User, error) {
 	if err := r.db.WithContext(ctx).Create(user).Error; err != nil {
 		return nil, err
 	}
 	return user, nil
 }
 
-func (r *userRepository) Save(ctx context.Context, user *model.User) error {
+func (r *userRepository) Save(ctx context.Context, user *userModel.User) error {
 	return r.db.WithContext(ctx).Save(user).Error
 }
 
 func (r *userRepository) UpdateFullName(ctx context.Context, userID uint, fullName string) error {
-	return r.db.WithContext(ctx).Model(&model.User{}).
+	return r.db.WithContext(ctx).Model(&userModel.User{}).
 		Where("id = ?", userID).
 		Update("full_name", fullName).Error
 }

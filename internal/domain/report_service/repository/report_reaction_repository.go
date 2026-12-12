@@ -2,17 +2,17 @@ package repository
 
 import (
 	"context"
-	"pingspot/internal/model"
+	reportModel "pingspot/internal/domain/report_service/model"
 
 	"gorm.io/gorm"
 )
 
 type ReportReactionRepository interface {
 	WithTX(tx *gorm.DB) ReportReactionRepository
-	GetByUserReportID(ctx context.Context, userID, reportID uint) (*model.ReportReaction, error)
-	Create(ctx context.Context, reaction *model.ReportReaction) (*model.ReportReaction, error)
-	Update(ctx context.Context, reaction *model.ReportReaction) (*model.ReportReaction, error)
-	Delete(ctx context.Context, reaction *model.ReportReaction) error
+	GetByUserReportID(ctx context.Context, userID, reportID uint) (*reportModel.ReportReaction, error)
+	Create(ctx context.Context, reaction *reportModel.ReportReaction) (*reportModel.ReportReaction, error)
+	Update(ctx context.Context, reaction *reportModel.ReportReaction) (*reportModel.ReportReaction, error)
+	Delete(ctx context.Context, reaction *reportModel.ReportReaction) error
 	GetLikeReactionCount(ctx context.Context, reportID uint) (int64, error)
 	GetDislikeReactionCount(ctx context.Context, reportID uint) (int64, error)
 }
@@ -31,29 +31,29 @@ func (r *reportReactionRepository) WithTX(tx *gorm.DB) ReportReactionRepository 
 	}
 }
 
-func (r *reportReactionRepository) GetByUserReportID(ctx context.Context, userID, reportID uint) (*model.ReportReaction, error) {
-	var reaction model.ReportReaction
+func (r *reportReactionRepository) GetByUserReportID(ctx context.Context, userID, reportID uint) (*reportModel.ReportReaction, error) {
+	var reaction reportModel.ReportReaction
 	if err := r.db.WithContext(ctx).Where("user_id = ? AND report_id = ?", userID, reportID).First(&reaction).Error; err != nil {
 		return nil, err
 	}
 	return &reaction, nil
 }
 
-func (r *reportReactionRepository) Create(ctx context.Context, reaction *model.ReportReaction) (*model.ReportReaction, error) {
+func (r *reportReactionRepository) Create(ctx context.Context, reaction *reportModel.ReportReaction) (*reportModel.ReportReaction, error) {
 	if err := r.db.WithContext(ctx).Create(reaction).Error; err != nil {
 		return nil, err
 	}
 	return reaction, nil
 }
 
-func (r *reportReactionRepository) Update(ctx context.Context, reaction *model.ReportReaction) (*model.ReportReaction, error) {
+func (r *reportReactionRepository) Update(ctx context.Context, reaction *reportModel.ReportReaction) (*reportModel.ReportReaction, error) {
 	if err := r.db.WithContext(ctx).Save(reaction).Error; err != nil {
 		return nil, err
 	}
 	return reaction, nil
 }
 
-func (r *reportReactionRepository) Delete(ctx context.Context, reaction *model.ReportReaction) error {
+func (r *reportReactionRepository) Delete(ctx context.Context, reaction *reportModel.ReportReaction) error {
 	if err := r.db.WithContext(ctx).Delete(reaction).Error; err != nil {
 		return err
 	}
@@ -62,8 +62,8 @@ func (r *reportReactionRepository) Delete(ctx context.Context, reaction *model.R
 
 func (r *reportReactionRepository) GetLikeReactionCount(ctx context.Context, reportID uint) (int64, error) {
 	var count int64
-	if err := r.db.WithContext(ctx).Model(&model.ReportReaction{}).
-		Where("report_id = ? AND type = ?", reportID, model.Like).
+	if err := r.db.WithContext(ctx).Model(&reportModel.ReportReaction{}).
+		Where("report_id = ? AND type = ?", reportID, reportModel.Like).
 		Count(&count).Error; err != nil {
 		return 0, err
 	}
@@ -72,8 +72,8 @@ func (r *reportReactionRepository) GetLikeReactionCount(ctx context.Context, rep
 
 func (r *reportReactionRepository) GetDislikeReactionCount(ctx context.Context, reportID uint) (int64, error) {
 	var count int64
-	if err := r.db.WithContext(ctx).Model(&model.ReportReaction{}).
-		Where("report_id = ? AND type = ?", reportID, model.Dislike).
+	if err := r.db.WithContext(ctx).Model(&reportModel.ReportReaction{}).
+		Where("report_id = ? AND type = ?", reportID, reportModel.Dislike).
 		Count(&count).Error; err != nil {
 		return 0, err
 	}

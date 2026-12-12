@@ -5,18 +5,16 @@ import (
 	"encoding/hex"
 	"errors"
 	"strings"
-
-	"pingspot/internal/model"
-	"pingspot/internal/repository"
 	"pingspot/internal/util"
-
+	idempotencyModel "pingspot/internal/infrastructure/idempotency/model"
+	idempotencyRepository "pingspot/internal/infrastructure/idempotency/repository"
 	"github.com/gofiber/fiber/v2"
 	"gorm.io/gorm"
 )
 
 const idempotencyKeyHeader = "Idempotency-Key"
 
-func IdempotencyMiddleware(repo repository.IdempotencyRepository) fiber.Handler {
+func IdempotencyMiddleware(repo idempotencyRepository.IdempotencyRepository) fiber.Handler {
 	return func(c *fiber.Ctx) error {
 		key := strings.TrimSpace(c.Get(idempotencyKeyHeader))
 		if key == "" {
@@ -57,7 +55,7 @@ func IdempotencyMiddleware(repo repository.IdempotencyRepository) fiber.Handler 
 			return c.Send(*record.ResponseBody)
 		}
 
-		record = &model.IdempotencyRecord{
+		record = &idempotencyModel.IdempotencyRecord{
 			UserID:         userID,
 			IdempotencyKey: key,
 			Method:         method,
@@ -66,7 +64,7 @@ func IdempotencyMiddleware(repo repository.IdempotencyRepository) fiber.Handler 
 			Status:         "PROCESSING",
 		}
 		if err := repo.Create(c.UserContext(), record); err != nil {
-			if !errors.Is(err, repository.ErrIdempotencyRecordConflict) {
+			if !errors.Is(err, idempotencyRepository.ErrIdempotencyRecordConflict) {
 				return util.ResponseError(c, fiber.StatusInternalServerError, "Idempotency reservation failed", "", err.Error())
 			}
 

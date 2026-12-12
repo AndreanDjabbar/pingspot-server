@@ -3,16 +3,16 @@ package repository
 import (
 	"context"
 	"pingspot/internal/domain/report_service/dto"
-	"pingspot/internal/model"
+	reportModel "pingspot/internal/domain/report_service/model"
 
 	"gorm.io/gorm"
 )
 
 type ReportSavedRepository interface {
 	WithTX(tx *gorm.DB) ReportSavedRepository
-	Create(ctx context.Context, reportSaved *model.ReportSaved) error
-	GetByUserIDAndReportID(ctx context.Context, userID uint, reportID uint) (*model.ReportSaved, error)
-	Delete(ctx context.Context, reportSaved *model.ReportSaved) error
+	Create(ctx context.Context, reportSaved *reportModel.ReportSaved) error
+	GetByUserIDAndReportID(ctx context.Context, userID uint, reportID uint) (*reportModel.ReportSaved, error)
+	Delete(ctx context.Context, reportSaved *reportModel.ReportSaved) error
 	GetByUserIDIsDeletedPaginated(ctx context.Context, userID uint, isDeleted bool, limit int, cursorID *string) (*[]dto.GetSavedReports, error)
 }
 
@@ -30,22 +30,22 @@ func (r *reportSavedRepository) WithTX(tx *gorm.DB) ReportSavedRepository {
 	}
 }
 
-func (r *reportSavedRepository) Create(ctx context.Context, reportSaved *model.ReportSaved) error {
+func (r *reportSavedRepository) Create(ctx context.Context, reportSaved *reportModel.ReportSaved) error {
 	if err := r.db.WithContext(ctx).Create(reportSaved).Error; err != nil {
 		return err
 	}
 	return nil
 }
 
-func (r *reportSavedRepository) GetByUserIDAndReportID(ctx context.Context, userID uint, reportID uint) (*model.ReportSaved, error) {
-	var reportSaved model.ReportSaved
+func (r *reportSavedRepository) GetByUserIDAndReportID(ctx context.Context, userID uint, reportID uint) (*reportModel.ReportSaved, error) {
+	var reportSaved reportModel.ReportSaved
 	if err := r.db.WithContext(ctx).Where("user_id = ? AND report_id = ?", userID, reportID).First(&reportSaved).Error; err != nil {
 		return nil, err
 	}
 	return &reportSaved, nil
 }
 
-func (r *reportSavedRepository) Delete(ctx context.Context, reportSaved *model.ReportSaved) error {
+func (r *reportSavedRepository) Delete(ctx context.Context, reportSaved *reportModel.ReportSaved) error {
 	if err := r.db.WithContext(ctx).Delete(reportSaved).Error; err != nil {
 		return err
 	}
