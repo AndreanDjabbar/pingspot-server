@@ -1,10 +1,10 @@
 package migration
 
 import (
-	notificationModel "pingspot/internal/domain/notification_service/model"
-	reportModel "pingspot/internal/domain/report_service/model"
-	socialModel "pingspot/internal/domain/social_service/model"
-	userModel "pingspot/internal/domain/user_service/model"
+	notificationModel "pingspot/internal/modules/notification_service/model"
+	reportModel "pingspot/internal/modules/report_service/model"
+	socialModel "pingspot/internal/modules/social_service/model"
+	userModel "pingspot/internal/modules/user_service/model"
 	idempotencyModel "pingspot/internal/infrastructure/idempotency/model"
 	outboxModel "pingspot/internal/infrastructure/outbox/model"
 	"pingspot/internal/logger"

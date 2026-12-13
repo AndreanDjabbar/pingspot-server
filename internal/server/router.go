@@ -1,11 +1,11 @@
 package server
 
 import (
-	authRouter "pingspot/internal/domain/auth_service/router"
-	mainRouter "pingspot/internal/domain/report_service/router"
-	userRouter "pingspot/internal/domain/user_service/router"
-	socialRouter "pingspot/internal/domain/social_service/router"
-	notificationRouter "pingspot/internal/domain/notification_service/router"
+	authRouter "pingspot/internal/modules/auth_service/router"
+	mainRouter "pingspot/internal/modules/report_service/router"
+	userRouter "pingspot/internal/modules/user_service/router"
+	socialRouter "pingspot/internal/modules/social_service/router"
+	notificationRouter "pingspot/internal/modules/notification_service/router"
 
 	"github.com/gofiber/fiber/v2"
 )

@@ -3,9 +3,9 @@ package cron_worker
 import (
 	"context"
 	"fmt"
-	"pingspot/internal/domain/report_service/repository"
-	socialRepository "pingspot/internal/domain/social_service/repository"
-	userRepository "pingspot/internal/domain/user_service/repository"
+	"pingspot/internal/modules/report_service/repository"
+	socialRepository "pingspot/internal/modules/social_service/repository"
+	userRepository "pingspot/internal/modules/user_service/repository"
 	"pingspot/internal/infrastructure/database"
 	outboxRepository "pingspot/internal/infrastructure/outbox/repository"
 	outbox "pingspot/internal/infrastructure/outbox/service"

@@ -1,9 +1,9 @@
 package cron_worker
 
 import (
-	reportRepo "pingspot/internal/domain/report_service/repository"
-	socialRepo "pingspot/internal/domain/social_service/repository"
-	userRepo "pingspot/internal/domain/user_service/repository"
+	reportRepo "pingspot/internal/modules/report_service/repository"
+	socialRepo "pingspot/internal/modules/social_service/repository"
+	userRepo "pingspot/internal/modules/user_service/repository"
 	"pingspot/internal/infrastructure/database"
 	"pingspot/internal/logger"
 	outboxRepository "pingspot/internal/infrastructure/outbox/repository"

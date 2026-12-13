@@ -2,7 +2,7 @@ package middleware
 
 import (
 	"fmt"
-	"pingspot/internal/domain/user_service/repository"
+	"pingspot/internal/modules/user_service/repository"
 	"pingspot/internal/infrastructure/database"
 	"pingspot/internal/infrastructure/redis"
 	"pingspot/internal/logger"

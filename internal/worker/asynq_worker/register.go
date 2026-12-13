@@ -1,11 +1,11 @@
 package asynq_worker
 
 import (
-	notificationRepo "pingspot/internal/domain/notification_service/repository"
-	"pingspot/internal/domain/notification_service/service"
-	reportRepo "pingspot/internal/domain/report_service/repository"
-	socialRepo "pingspot/internal/domain/social_service/repository"
-	userRepo "pingspot/internal/domain/user_service/repository"
+	notificationRepo "pingspot/internal/modules/notification_service/repository"
+	"pingspot/internal/modules/notification_service/service"
+	reportRepo "pingspot/internal/modules/report_service/repository"
+	socialRepo "pingspot/internal/modules/social_service/repository"
+	userRepo "pingspot/internal/modules/user_service/repository"
 	"pingspot/internal/infrastructure/database"
 	"pingspot/internal/infrastructure/redis"
 	outboxRepository "pingspot/internal/infrastructure/outbox/repository"
