@@ -4,14 +4,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	notificationModel "pingspot/internal/modules/notification_service/model"
+	"pingspot/internal/infrastructure/database"
+	outboxRepository "pingspot/internal/infrastructure/outbox/repository"
+	outbox "pingspot/internal/infrastructure/outbox/service"
 	"pingspot/internal/modules/social_service/dto"
 	socialModel "pingspot/internal/modules/social_service/model"
 	socialRepository "pingspot/internal/modules/social_service/repository"
 	userRepository "pingspot/internal/modules/user_service/repository"
-	"pingspot/internal/infrastructure/database"
-	outboxRepository "pingspot/internal/infrastructure/outbox/repository"
-	outbox "pingspot/internal/infrastructure/outbox/service"
 	"pingspot/internal/task"
 	"pingspot/internal/util"
 	"strconv"
@@ -93,9 +92,9 @@ func (s *SocialService) Follow(
 				Title:       "Someone started following you",
 				Description: fmt.Sprintf("User %s started following you", currentUser.Username),
 				EntityID:    util.StrPtrOrNil(strconv.FormatUint(uint64(currentUser.ID), 10)),
-				EntityType:  string(notificationModel.EntityTypeUser),
-				Category:    string(notificationModel.UserNotificationCategory),
-				Type:        string(notificationModel.NotificationTypeInfo),
+				EntityType:  task.NotificationEntityTypeUser,
+				Category:    task.NotificationCategoryUser,
+				Type:        task.NotificationTypeInfo,
 			}
 
 			if err := outbox.CreateNotificationEvents(

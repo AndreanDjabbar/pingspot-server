@@ -11,7 +11,6 @@ import (
 	"github.com/hibiken/asynq"
 	"go.uber.org/zap"
 )
-
 type TaskService interface {
 	AutoResolveReportTask(reportID uint) error
 	CreateNotificationTask(payload CreateNotificationPayload) error

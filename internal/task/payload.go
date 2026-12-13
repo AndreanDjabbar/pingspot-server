@@ -1,9 +1,12 @@
 package task
 
 const (
-	NotificationEntityTypeReport = "REPORT"
-	NotificationCategoryReport   = "REPORT"
-	NotificationTypeInfo         = "INFO"
+	NotificationEntityTypeComment = "COMMENT"
+	NotificationEntityTypeReport  = "REPORT"
+	NotificationEntityTypeUser    = "USER"
+	NotificationCategoryReport    = "REPORT"
+	NotificationCategoryUser      = "USER"
+	NotificationTypeInfo          = "INFO"
 )
 
 type UpdateProgressPayload struct {

@@ -8,7 +8,6 @@ import (
 	outboxRepository "pingspot/internal/infrastructure/outbox/repository"
 	outbox "pingspot/internal/infrastructure/outbox/service"
 	"pingspot/internal/logger"
-	notificationModel "pingspot/internal/modules/notification_service/model"
 	"pingspot/internal/modules/report_service/dto"
 	reportModel "pingspot/internal/modules/report_service/model"
 	reportRepository "pingspot/internal/modules/report_service/repository"
@@ -462,9 +461,9 @@ func (s *ReportService) enqueueReportFollowerNotification(
 			Title:       title,
 			Description: description,
 			EntityID:    &reportID,
-			EntityType:  string(notificationModel.EntityTypeReport),
-			Category:    string(notificationModel.ReportNotificationCategory),
-			Type:        string(notificationModel.NotificationTypeInfo),
+			EntityType:  task.NotificationEntityTypeReport,
+			Category:    task.NotificationCategoryReport,
+			Type:        task.NotificationTypeInfo,
 		},
 	)
 }
@@ -1168,9 +1167,9 @@ func (s *ReportService) ReactToReport(ctx context.Context, userID uint, reportID
 				Title:       "Someone reacted to your report",
 				Description: fmt.Sprintf("User %s reacted to your report", reactorUser.Username),
 				EntityID:    util.StrPtrOrNil(reactorUser.Username),
-				EntityType:  string(notificationModel.EntityTypeUser),
-				Category:    string(notificationModel.ReportNotificationCategory),
-				Type:        string(notificationModel.NotificationTypeInfo),
+				EntityType:  task.NotificationEntityTypeUser,
+				Category:    task.NotificationCategoryReport,
+				Type:        task.NotificationTypeInfo,
 			},
 		); err != nil {
 			return nil, util.New(500, "NOTIFICATION_TASK_FAILED", "Failed to create notification task", err.Error(), nil)
@@ -1335,9 +1334,9 @@ func (s *ReportService) VoteToReport(ctx context.Context, userID uint, reportID 
 				Title:       "Someone voted on your report",
 				Description: fmt.Sprintf("User %s voted on your report", voterUser.Username),
 				EntityID:    util.StrPtrOrNil(strconv.FormatUint(uint64(reportID), 10)),
-				EntityType:  string(notificationModel.EntityTypeReport),
-				Category:    string(notificationModel.ReportNotificationCategory),
-				Type:        string(notificationModel.NotificationTypeInfo),
+				EntityType:  task.NotificationEntityTypeReport,
+				Category:    task.NotificationCategoryReport,
+				Type:        task.NotificationTypeInfo,
 			},
 		); err != nil {
 			return nil, util.New(500, "NOTIFICATION_TASK_FAILED", "Failed to create vote notification task", err.Error(), nil)
@@ -1548,9 +1547,9 @@ func (s *ReportService) CreateReportComment(ctx context.Context, userID, reportI
 					Title:       "Someone commented on your report",
 					Description: fmt.Sprintf("User %s commented on your report", commenter.Username),
 					EntityID:    util.StrPtrOrNil(entityID),
-					EntityType:  string(notificationModel.EntityTypeComment),
-					Category:    string(notificationModel.ReportNotificationCategory),
-					Type:        string(notificationModel.NotificationTypeInfo),
+					EntityType:  task.NotificationEntityTypeComment,
+					Category:    task.NotificationCategoryReport,
+					Type:        task.NotificationTypeInfo,
 				},
 			); err != nil {
 				return err
@@ -1566,9 +1565,9 @@ func (s *ReportService) CreateReportComment(ctx context.Context, userID, reportI
 					Title:       "Seseorang membalas komentar Anda",
 					Description: fmt.Sprintf("User %s replied to your comment", commenter.Username),
 					EntityID:    util.StrPtrOrNil(entityID),
-					EntityType:  string(notificationModel.EntityTypeComment),
-					Category:    string(notificationModel.ReportNotificationCategory),
-					Type:        string(notificationModel.NotificationTypeInfo),
+					EntityType:  task.NotificationEntityTypeComment,
+					Category:    task.NotificationCategoryReport,
+					Type:        task.NotificationTypeInfo,
 				},
 			); err != nil {
 				return err
@@ -1604,9 +1603,9 @@ func (s *ReportService) CreateReportComment(ctx context.Context, userID, reportI
 				Title:       fmt.Sprintf("User %s mentioned you in a comment", commenter.Username),
 				Description: fmt.Sprintf("/reports/%d", reportID),
 				EntityID:    util.StrPtrOrNil(entityID),
-				EntityType:  string(notificationModel.EntityTypeComment),
-				Category:    string(notificationModel.ReportNotificationCategory),
-				Type:        string(notificationModel.NotificationTypeInfo),
+				EntityType:  task.NotificationEntityTypeComment,
+				Category:    task.NotificationCategoryReport,
+				Type:        task.NotificationTypeInfo,
 			},
 		); err != nil {
 			return nil, util.New(500, "NOTIFICATION_TASK_FAILED", "Failed to create mention notification task", err.Error(), nil)
