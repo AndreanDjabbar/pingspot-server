@@ -6,15 +6,6 @@ import (
 	"gorm.io/datatypes"
 )
 
-type OutboxStatus string
-
-const (
-	OutboxStatusPending   OutboxStatus = "pending"
-	OutboxStatusProcessing OutboxStatus = "processing"
-	OutboxStatusPublished OutboxStatus = "published"
-	OutboxStatusDead      OutboxStatus = "dead"
-)
-
 type OutboxEvent struct {
     ID          uint64         `json:"id" gorm:"primaryKey"`
     EventType   string         `json:"eventType" gorm:"not null;index:idx_outbox_event_type"`

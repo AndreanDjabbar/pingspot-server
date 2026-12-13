@@ -2,12 +2,12 @@ package service
 
 import (
 	"context"
+	"pingspot/internal/infrastructure/database"
+	"pingspot/internal/logger"
 	"pingspot/internal/modules/notification_service/dto"
 	notificationModel "pingspot/internal/modules/notification_service/model"
 	notificationRepo "pingspot/internal/modules/notification_service/repository"
 	userRepo "pingspot/internal/modules/user_service/repository"
-	"pingspot/internal/infrastructure/database"
-	"pingspot/internal/logger"
 	"pingspot/internal/util"
 	"time"
 
@@ -17,15 +17,15 @@ import (
 
 type NotificationService struct {
 	notificationRepo notificationRepo.NotificationRepository
-	userRepo           userRepo.UserRepository
-	txManager          database.TransactionManager
+	userRepo         userRepo.UserRepository
+	txManager        database.TransactionManager
 }
 
 func NewNotificationService(txManager database.TransactionManager, notificationRepo notificationRepo.NotificationRepository, userRepo userRepo.UserRepository) *NotificationService {
 	return &NotificationService{
-		txManager:          txManager,
+		txManager:        txManager,
 		notificationRepo: notificationRepo,
-		userRepo:           userRepo,
+		userRepo:         userRepo,
 	}
 }
 
@@ -86,7 +86,7 @@ func (s *NotificationService) MarkNotificationAsRead(ctx context.Context, userID
 	if notification.UserID != userID {
 		return util.New(403, "NOTIFICATION_FORBIDDEN", "Notification does not belong to this user", "You do not have permission to mark this notification as read", nil)
 	}
-	
+
 	notification.IsRead = util.BoolPtrOrNil(true)
 	notification.ReadAt = util.Int64PtrOrNil(time.Now().Unix())
 
@@ -192,30 +192,31 @@ func (s *NotificationService) DeleteAllNotifications(ctx context.Context, userID
 }
 
 func (s *NotificationService) CreateNotification(
-    ctx context.Context,
-    input dto.CreateNotification,
+	ctx context.Context,
+	input dto.CreateNotification,
 ) error {
-    notification := &notificationModel.Notification{
-        UserID:      input.UserID,
-        Title:       input.Title,
-        Description: input.Description,
-        EntityID:    input.EntityID,
-        EntityType:  &input.EntityType,
-        Category:    input.Category,
-        Type:        input.Type,
-        IsRead:      util.BoolPtrOrNil(false),
-    }
+	entityType := notificationModel.EntityType(input.EntityType)
+	notification := &notificationModel.Notification{
+		UserID:      input.UserID,
+		Title:       input.Title,
+		Description: input.Description,
+		EntityID:    input.EntityID,
+		EntityType:  &entityType,
+		Category:    notificationModel.NotificationCategory(input.Category),
+		Type:        notificationModel.NotificationType(input.Type),
+		IsRead:      util.BoolPtrOrNil(false),
+	}
 
-    if err := s.notificationRepo.Create(ctx, notification); err != nil {
-        logger.Error("Failed to create notification", zap.Error(err))
-        return util.New(
-            500,
-            "NOTIFICATION_CREATE_FAILED",
-            "Failed to create notification",
-            err.Error(),
-            nil,
-        )
-    }
+	if err := s.notificationRepo.Create(ctx, notification); err != nil {
+		logger.Error("Failed to create notification", zap.Error(err))
+		return util.New(
+			500,
+			"NOTIFICATION_CREATE_FAILED",
+			"Failed to create notification",
+			err.Error(),
+			nil,
+		)
+	}
 
-    return nil
+	return nil
 }

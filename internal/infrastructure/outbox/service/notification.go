@@ -4,13 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	notificationModel "pingspot/internal/modules/notification_service/model"
-	reportModel "pingspot/internal/modules/report_service/model"
-	socialRepository "pingspot/internal/modules/social_service/repository"
-	outboxRepository "pingspot/internal/infrastructure/outbox/repository"
 	outboxModel "pingspot/internal/infrastructure/outbox/model"
+	outboxRepository "pingspot/internal/infrastructure/outbox/repository"
+	socialRepository "pingspot/internal/modules/social_service/repository"
 	"pingspot/internal/task"
-	"strconv"
 	"time"
 )
 
@@ -55,13 +52,12 @@ func CreateReportFollowerNotificationEvents(
 	ctx context.Context,
 	outboxRepo outboxRepository.OutboxRepository,
 	followRepo socialRepository.FollowRepository,
-	report reportModel.Report,
+	reportAuthorID uint,
 	actorID uint,
 	eventType string,
-	title string,
-	description string,
+	payload task.CreateNotificationPayload,
 ) error {
-	followers, err := followRepo.GetFollowersByUserID(ctx, report.UserID)
+	followers, err := followRepo.GetFollowersByUserID(ctx, reportAuthorID)
 	if err != nil {
 		return fmt.Errorf("get report author's followers: %w", err)
 	}
@@ -73,16 +69,5 @@ func CreateReportFollowerNotificationEvents(
 		}
 	}
 
-	return CreateNotificationEvents(ctx, outboxRepo, eventType, userIDs, task.CreateNotificationPayload{
-		Title:       title,
-		Description: description,
-		EntityID:    stringPtr(strconv.FormatUint(uint64(report.ID), 10)),
-		EntityType:  string(notificationModel.EntityTypeReport),
-		Category:    string(notificationModel.ReportNotificationCategory),
-		Type:        string(notificationModel.NotificationTypeInfo),
-	})
-}
-
-func stringPtr(value string) *string {
-	return &value
+	return CreateNotificationEvents(ctx, outboxRepo, eventType, userIDs, payload)
 }

@@ -4,16 +4,16 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"pingspot/internal/infrastructure/database"
+	outboxRepository "pingspot/internal/infrastructure/outbox/repository"
+	outbox "pingspot/internal/infrastructure/outbox/service"
+	"pingspot/internal/logger"
 	notificationModel "pingspot/internal/modules/notification_service/model"
 	"pingspot/internal/modules/report_service/dto"
 	reportModel "pingspot/internal/modules/report_service/model"
 	reportRepository "pingspot/internal/modules/report_service/repository"
 	socialRepository "pingspot/internal/modules/social_service/repository"
 	userRepository "pingspot/internal/modules/user_service/repository"
-	"pingspot/internal/infrastructure/database"
-	outboxRepository "pingspot/internal/infrastructure/outbox/repository"
-	outbox "pingspot/internal/infrastructure/outbox/service"
-	"pingspot/internal/logger"
 	"pingspot/internal/task"
 	"pingspot/internal/util"
 	"regexp"
@@ -450,15 +450,22 @@ func (s *ReportService) enqueueReportFollowerNotification(
 	title string,
 	description string,
 ) error {
+	reportID := strconv.FormatUint(uint64(report.ID), 10)
 	return outbox.CreateReportFollowerNotificationEvents(
 		ctx,
 		s.outboxRepo.WithTX(tx),
 		s.followRepo.WithTX(tx),
-		report,
+		report.UserID,
 		actorID,
 		eventType,
-		title,
-		description,
+		task.CreateNotificationPayload{
+			Title:       title,
+			Description: description,
+			EntityID:    &reportID,
+			EntityType:  string(notificationModel.EntityTypeReport),
+			Category:    string(notificationModel.ReportNotificationCategory),
+			Type:        string(notificationModel.NotificationTypeInfo),
+		},
 	)
 }
 

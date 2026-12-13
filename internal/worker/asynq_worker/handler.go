@@ -4,20 +4,17 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	notificationDTO "pingspot/internal/modules/notification_service/dto"
-	notificationModel "pingspot/internal/modules/notification_service/model"
-	notificationRepo "pingspot/internal/modules/notification_service/repository"
-	notification_service "pingspot/internal/modules/notification_service/service"
-	reportModel "pingspot/internal/modules/report_service/model"
-	reportRepo "pingspot/internal/modules/report_service/repository"
-	socialRepo "pingspot/internal/modules/social_service/repository"
-	userModel "pingspot/internal/modules/user_service/model"
-	userRepo "pingspot/internal/modules/user_service/repository"
 	"pingspot/internal/infrastructure/database"
 	outboxRepository "pingspot/internal/infrastructure/outbox/repository"
 	outbox "pingspot/internal/infrastructure/outbox/service"
 	redisRepo "pingspot/internal/infrastructure/redis"
 	"pingspot/internal/logger"
+	notificationDTO "pingspot/internal/modules/notification_service/dto"
+	notificationRepo "pingspot/internal/modules/notification_service/repository"
+	notification_service "pingspot/internal/modules/notification_service/service"
+	reportRepo "pingspot/internal/modules/report_service/repository"
+	socialRepo "pingspot/internal/modules/social_service/repository"
+	userRepo "pingspot/internal/modules/user_service/repository"
 	"pingspot/internal/task"
 	"pingspot/internal/util"
 	"time"
@@ -26,6 +23,12 @@ import (
 	"go.uber.org/zap"
 	"gorm.io/gorm"
 )
+
+type emailNotificationRecipient struct {
+	Email                      string
+	Username                   string
+	IsDisableEmailNotification bool
+}
 
 type taskHandler struct {
 	txManager           database.TransactionManager
@@ -51,7 +54,7 @@ func newTaskHandler(txManager database.TransactionManager, cacheRepo redisRepo.C
 	}
 }
 
-func sendNotificationNewReportEmails(reportTitle string, reportID uint, creator userModel.User, followers []userModel.User, reportLink string) error {
+func sendNotificationNewReportEmails(reportTitle string, reportID uint, creator emailNotificationRecipient, followers []emailNotificationRecipient, reportLink string) error {
 	for _, follower := range followers {
 		emailData := util.EmailData{
 			To:            follower.Email,
@@ -76,7 +79,7 @@ func sendNotificationNewReportEmails(reportTitle string, reportID uint, creator 
 	return nil
 }
 
-func sendNotificationReportCommentEmail(reportTitle string, reportID uint, owner userModel.User, commenterUsername string, reportLink string) error {
+func sendNotificationReportCommentEmail(reportTitle string, reportID uint, owner emailNotificationRecipient, commenterUsername string, reportLink string) error {
 	emailData := util.EmailData{
 		To:            owner.Email,
 		Subject:       fmt.Sprintf("New comment on your report: %s", reportTitle),
@@ -381,19 +384,26 @@ func (h *taskHandler) autoResolveReportHandler(ctx context.Context, t *asynq.Tas
 			if time.Since(lastUpdate) >= 20*time.Minute {
 				report.ReportStatus = "RESOLVED"
 				report.LastUpdatedProgressAt = util.Int64PtrOrNil(time.Now().Unix())
-				report.LastUpdatedBy = reportModel.System
+				report.LastUpdatedBy = "SYSTEM"
 				if _, err := txReportRepo.Update(ctx, report); err != nil {
 					return fmt.Errorf("failed to update report: %w", err)
 				}
+				reportID := fmt.Sprintf("%d", report.ID)
 				if err := outbox.CreateReportFollowerNotificationEvents(
 					ctx,
 					txOutboxRepo,
 					txSocialRepo,
-					*report,
+					report.UserID,
 					0,
 					task.NotificationReportResolved,
-					"Report resolved",
-					fmt.Sprintf("The report %q has been resolved.", report.ReportTitle),
+					task.CreateNotificationPayload{
+						Title:       "Report resolved",
+						Description: fmt.Sprintf("The report %q has been resolved.", report.ReportTitle),
+						EntityID:    &reportID,
+						EntityType:  task.NotificationEntityTypeReport,
+						Category:    task.NotificationCategoryReport,
+						Type:        task.NotificationTypeInfo,
+					},
 				); err != nil {
 					return fmt.Errorf("create report resolution notification events: %w", err)
 				}
@@ -420,9 +430,9 @@ func (h *taskHandler) CreateNotificationHandler(
 		Title:       payload.Title,
 		Description: payload.Description,
 		EntityID:    payload.EntityID,
-		EntityType:  notificationModel.EntityType(payload.EntityType),
-		Category:    notificationModel.NotificationCategory(payload.Category),
-		Type:        notificationModel.NotificationType(payload.Type),
+		EntityType:  payload.EntityType,
+		Category:    payload.Category,
+		Type:        payload.Type,
 	}
 
 	return h.notificationService.CreateNotification(ctx, input)
@@ -451,7 +461,7 @@ func (h *taskHandler) SendFollowerReportNotificationHandler(ctx context.Context,
 	const cooldownDuration = 10 * time.Hour
 
 	var activeFollowerIDs []string
-	followerMap := make(map[string]userModel.User)
+	followerMap := make(map[string]emailNotificationRecipient)
 
 	for _, follower := range followerUsers {
 		if follower.IsDisableEmailNotification {
@@ -460,7 +470,11 @@ func (h *taskHandler) SendFollowerReportNotificationHandler(ctx context.Context,
 
 		idStr := fmt.Sprintf("%d", follower.ID)
 		activeFollowerIDs = append(activeFollowerIDs, idStr)
-		followerMap[idStr] = follower
+		followerMap[idStr] = emailNotificationRecipient{
+			Email:                      follower.Email,
+			Username:                   follower.Username,
+			IsDisableEmailNotification: follower.IsDisableEmailNotification,
+		}
 	}
 
 	if len(activeFollowerIDs) == 0 {
@@ -484,7 +498,7 @@ func (h *taskHandler) SendFollowerReportNotificationHandler(ctx context.Context,
 		return nil
 	}
 
-	eligibleFollowers := make([]userModel.User, len(allowedFollowerIDs))
+	eligibleFollowers := make([]emailNotificationRecipient, len(allowedFollowerIDs))
 	for i, idStr := range allowedFollowerIDs {
 		eligibleFollowers[i] = followerMap[idStr]
 	}
@@ -496,7 +510,12 @@ func (h *taskHandler) SendFollowerReportNotificationHandler(ctx context.Context,
 		return fmt.Errorf("failed to get report creator: %w", err)
 	}
 
-	if err := sendNotificationNewReportEmails(payload.Report.ReportTitle, payload.Report.ID, *creator, eligibleFollowers, reportLink); err != nil {
+	creatorRecipient := emailNotificationRecipient{
+		Email:                      creator.Email,
+		Username:                   creator.Username,
+		IsDisableEmailNotification: creator.IsDisableEmailNotification,
+	}
+	if err := sendNotificationNewReportEmails(payload.Report.ReportTitle, payload.Report.ID, creatorRecipient, eligibleFollowers, reportLink); err != nil {
 		logger.Error("Failed to send report notification emails", zap.Error(err))
 		return fmt.Errorf("failed to send notification emails: %w", err)
 	}
@@ -541,7 +560,12 @@ func (h *taskHandler) SendReportCommentNotificationHandler(ctx context.Context, 
 
 	reportLink := fmt.Sprintf("%s/main/reports/%d", util.ClientURL(), payload.Report.ID)
 
-	if err := sendNotificationReportCommentEmail(payload.Report.ReportTitle, payload.Report.ID, *owner, payload.CommenterUsername, reportLink); err != nil {
+	ownerRecipient := emailNotificationRecipient{
+		Email:                      owner.Email,
+		Username:                   owner.Username,
+		IsDisableEmailNotification: owner.IsDisableEmailNotification,
+	}
+	if err := sendNotificationReportCommentEmail(payload.Report.ReportTitle, payload.Report.ID, ownerRecipient, payload.CommenterUsername, reportLink); err != nil {
 		logger.Error("Failed to send report comment notification emails", zap.Error(err))
 		return fmt.Errorf("failed to send report comment notification emails: %w", err)
 	}

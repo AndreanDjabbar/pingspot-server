@@ -3,13 +3,13 @@ package cron_worker
 import (
 	"context"
 	"fmt"
-	"pingspot/internal/modules/report_service/repository"
-	socialRepository "pingspot/internal/modules/social_service/repository"
-	userRepository "pingspot/internal/modules/user_service/repository"
 	"pingspot/internal/infrastructure/database"
 	outboxRepository "pingspot/internal/infrastructure/outbox/repository"
 	outbox "pingspot/internal/infrastructure/outbox/service"
 	"pingspot/internal/logger"
+	"pingspot/internal/modules/report_service/repository"
+	socialRepository "pingspot/internal/modules/social_service/repository"
+	userRepository "pingspot/internal/modules/user_service/repository"
 	"pingspot/internal/task"
 	"pingspot/internal/util"
 	"time"
@@ -214,15 +214,22 @@ func (h *cronHandler) expireOldReports() error {
 					if _, err := txReportRepo.Update(ctx, &report); err != nil {
 						return err
 					}
+					reportID := fmt.Sprintf("%d", report.ID)
 					if err := outbox.CreateReportFollowerNotificationEvents(
 						ctx,
 						txOutboxRepo,
 						txFollowRepo,
-						report,
+						report.UserID,
 						0,
 						task.NotificationReportStatusChanged,
-						"Report status changed",
-						fmt.Sprintf("The report %q has expired.", report.ReportTitle),
+						task.CreateNotificationPayload{
+							Title:       "Report status changed",
+							Description: fmt.Sprintf("The report %q has expired.", report.ReportTitle),
+							EntityID:    &reportID,
+							EntityType:  task.NotificationEntityTypeReport,
+							Category:    task.NotificationCategoryReport,
+							Type:        task.NotificationTypeInfo,
+						},
 					); err != nil {
 						return fmt.Errorf("create report expiration notification events: %w", err)
 					}

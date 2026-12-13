@@ -1,5 +1,11 @@
 package task
 
+const (
+	NotificationEntityTypeReport = "REPORT"
+	NotificationCategoryReport   = "REPORT"
+	NotificationTypeInfo         = "INFO"
+)
+
 type UpdateProgressPayload struct {
 	ReportID uint `json:"report_id"`
 }
