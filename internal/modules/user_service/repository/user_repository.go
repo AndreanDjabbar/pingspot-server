@@ -3,7 +3,7 @@ package repository
 import (
 	"context"
 	"fmt"
-	authDTO "pingspot/internal/modules/auth_service/dto"
+	userDTO "pingspot/internal/modules/user_service/dto"
 	userModel "pingspot/internal/modules/user_service/model"
 	"regexp"
 	"strings"
@@ -18,12 +18,12 @@ type UserRepository interface {
 	GetByEmailOrUsername(ctx context.Context, emailOrUsername string) (*userModel.User, error)
 	GetByIDs(ctx context.Context, userIDs []uint) ([]userModel.User, error)
 	GetByEmail(ctx context.Context, email string) (*userModel.User, error)
-	GetAuthUserByEmail(ctx context.Context, email string) (*authDTO.AuthUser, error)
-	GetAuthUserByEmailOrUsername(ctx context.Context, emailOrUsername string) (*authDTO.AuthUser, error)
-	GetAuthUserByID(ctx context.Context, userID uint) (*authDTO.AuthUser, error)
-	CreateAuthUser(ctx context.Context, user *authDTO.AuthUser) (*authDTO.AuthUser, error)
-	SaveAuthUser(ctx context.Context, user *authDTO.AuthUser) error
-	UpdateAuthUserByEmail(ctx context.Context, email string, updatedUser *authDTO.AuthUser) (*authDTO.AuthUser, error)
+	GetAuthUserByEmail(ctx context.Context, email string) (*userDTO.AuthUser, error)
+	GetAuthUserByEmailOrUsername(ctx context.Context, emailOrUsername string) (*userDTO.AuthUser, error)
+	GetAuthUserByID(ctx context.Context, userID uint) (*userDTO.AuthUser, error)
+	CreateAuthUser(ctx context.Context, user *userDTO.AuthUser) (*userDTO.AuthUser, error)
+	SaveAuthUser(ctx context.Context, user *userDTO.AuthUser) error
+	UpdateAuthUserByEmail(ctx context.Context, email string, updatedUser *userDTO.AuthUser) (*userDTO.AuthUser, error)
 	GetByUsername(ctx context.Context, username string) (*userModel.User, error)
 	Save(ctx context.Context, user *userModel.User) error
 	Create(ctx context.Context, user *userModel.User) (*userModel.User, error)
@@ -193,7 +193,7 @@ func (r *userRepository) GetByIDs(ctx context.Context, userIDs []uint) ([]userMo
 	return users, nil
 }
 
-func (r *userRepository) GetAuthUserByEmail(ctx context.Context, email string) (*authDTO.AuthUser, error) {
+func (r *userRepository) GetAuthUserByEmail(ctx context.Context, email string) (*userDTO.AuthUser, error) {
 	user, err := r.GetByEmail(ctx, email)
 	if err != nil {
 		return nil, err
@@ -201,7 +201,7 @@ func (r *userRepository) GetAuthUserByEmail(ctx context.Context, email string) (
 	return toAuthUserDTO(user), nil
 }
 
-func (r *userRepository) GetAuthUserByEmailOrUsername(ctx context.Context, emailOrUsername string) (*authDTO.AuthUser, error) {
+func (r *userRepository) GetAuthUserByEmailOrUsername(ctx context.Context, emailOrUsername string) (*userDTO.AuthUser, error) {
 	user, err := r.GetByEmailOrUsername(ctx, emailOrUsername)
 	if err != nil {
 		return nil, err
@@ -209,7 +209,7 @@ func (r *userRepository) GetAuthUserByEmailOrUsername(ctx context.Context, email
 	return toAuthUserDTO(user), nil
 }
 
-func (r *userRepository) GetAuthUserByID(ctx context.Context, userID uint) (*authDTO.AuthUser, error) {
+func (r *userRepository) GetAuthUserByID(ctx context.Context, userID uint) (*userDTO.AuthUser, error) {
 	user, err := r.GetByID(ctx, userID)
 	if err != nil {
 		return nil, err
@@ -217,7 +217,7 @@ func (r *userRepository) GetAuthUserByID(ctx context.Context, userID uint) (*aut
 	return toAuthUserDTO(user), nil
 }
 
-func (r *userRepository) CreateAuthUser(ctx context.Context, user *authDTO.AuthUser) (*authDTO.AuthUser, error) {
+func (r *userRepository) CreateAuthUser(ctx context.Context, user *userDTO.AuthUser) (*userDTO.AuthUser, error) {
 	created, err := r.Create(ctx, &userModel.User{
 		Username:                   user.Username,
 		Email:                      user.Email,
@@ -234,7 +234,7 @@ func (r *userRepository) CreateAuthUser(ctx context.Context, user *authDTO.AuthU
 	return toAuthUserDTO(created), nil
 }
 
-func (r *userRepository) SaveAuthUser(ctx context.Context, user *authDTO.AuthUser) error {
+func (r *userRepository) SaveAuthUser(ctx context.Context, user *userDTO.AuthUser) error {
 	current, err := r.GetByID(ctx, user.ID)
 	if err != nil {
 		return err
@@ -243,7 +243,7 @@ func (r *userRepository) SaveAuthUser(ctx context.Context, user *authDTO.AuthUse
 	return r.Save(ctx, current)
 }
 
-func (r *userRepository) UpdateAuthUserByEmail(ctx context.Context, email string, user *authDTO.AuthUser) (*authDTO.AuthUser, error) {
+func (r *userRepository) UpdateAuthUserByEmail(ctx context.Context, email string, user *userDTO.AuthUser) (*userDTO.AuthUser, error) {
 	updated, err := r.UpdateByEmail(ctx, email, &userModel.User{
 		Username:                   user.Username,
 		Email:                      user.Email,
@@ -260,8 +260,8 @@ func (r *userRepository) UpdateAuthUserByEmail(ctx context.Context, email string
 	return toAuthUserDTO(updated), nil
 }
 
-func toAuthUserDTO(user *userModel.User) *authDTO.AuthUser {
-	return &authDTO.AuthUser{
+func toAuthUserDTO(user *userModel.User) *userDTO.AuthUser {
+	return &userDTO.AuthUser{
 		ID:                         user.ID,
 		Username:                   user.Username,
 		Email:                      user.Email,

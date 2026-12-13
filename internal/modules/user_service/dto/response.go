@@ -34,3 +34,14 @@ type GetUserStatisticsResponse struct {
 type SearchResponse struct {
 	UsersData []SearchUsers `json:"usersData"`
 }
+
+type CreateUserResponse struct {
+    ID                         uint    `json:"id"`
+    Username                   string  `json:"username"`
+    Email                      string  `json:"email"`
+    FullName                   string  `json:"fullName"`
+    Provider                   string  `json:"provider"`
+    IsVerified                 bool    `json:"isVerified"`
+    ProviderID                 *string `json:"providerId,omitempty"`
+    IsDisableEmailNotification bool    `json:"isDisableEmailNotification"`
+}

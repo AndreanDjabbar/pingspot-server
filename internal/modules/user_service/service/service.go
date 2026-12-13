@@ -3,11 +3,11 @@ package service
 import (
 	"context"
 	"errors"
-	"pingspot/internal/modules/user_service/dto"
-	"pingspot/internal/modules/user_service/repository"
 	"pingspot/internal/infrastructure/database"
 	"pingspot/internal/logger"
+	"pingspot/internal/modules/user_service/dto"
 	userModel "pingspot/internal/modules/user_service/model"
+	"pingspot/internal/modules/user_service/repository"
 	"pingspot/internal/util"
 	"strings"
 
@@ -16,180 +16,185 @@ import (
 )
 
 type UserService struct {
-	txManager	   database.TransactionManager
+	txManager       database.TransactionManager
 	userRepo        repository.UserRepository
 	userProfileRepo repository.UserProfileRepository
+	userSessionRepo repository.UserSessionRepository
 }
 
-func NewUserService(txManager database.TransactionManager, userRepo repository.UserRepository, userProfileRepo repository.UserProfileRepository) *UserService {
+func NewUserService(
+	txManager database.TransactionManager,
+	userRepo repository.UserRepository,
+	userProfileRepo repository.UserProfileRepository,
+	userSessionRepo repository.UserSessionRepository,
+) *UserService {
 	return &UserService{
 		txManager:       txManager,
 		userRepo:        userRepo,
 		userProfileRepo: userProfileRepo,
+		userSessionRepo: userSessionRepo,
 	}
 }
 
-
 func (s *UserService) SaveProfile(
-    ctx context.Context,
-    userID uint,
-    req dto.SaveUserProfileRequest,
+	ctx context.Context,
+	userID uint,
+	req dto.SaveUserProfileRequest,
 ) (*dto.SaveUserProfileResponse, error) {
-    requestID := util.GetRequestID(ctx)
-    logger.Info("Saving user profile",
-        zap.String("request_id", requestID),
-        zap.Uint("user_id", userID),
-    )
+	requestID := util.GetRequestID(ctx)
+	logger.Info("Saving user profile",
+		zap.String("request_id", requestID),
+		zap.Uint("user_id", userID),
+	)
 
-    var response dto.SaveUserProfileResponse
-    var profileCreated bool
+	var response dto.SaveUserProfileResponse
+	var profileCreated bool
 
-    err := s.txManager.Transaction(ctx, func(tx *gorm.DB) error {
-        userRepo := s.userRepo.WithTX(tx)
-        profileRepo := s.userProfileRepo.WithTX(tx)
+	err := s.txManager.Transaction(ctx, func(tx *gorm.DB) error {
+		userRepo := s.userRepo.WithTX(tx)
+		profileRepo := s.userProfileRepo.WithTX(tx)
 
-        currentUser, err := userRepo.GetByID(ctx, userID)
-        if err != nil {
-            if errors.Is(err, gorm.ErrRecordNotFound) {
-                return util.New(
-                    404,
-                    "USER_NOT_FOUND",
-                    "User not found",
-                    "",
-                    nil,
-                )
-            }
-            return util.New(
-                500,
-                "USER_FETCH_FAILED",
-                "Failed to retrieve user data",
-                err.Error(),
-                nil,
-            )
-        }
+		currentUser, err := userRepo.GetByID(ctx, userID)
+		if err != nil {
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				return util.New(
+					404,
+					"USER_NOT_FOUND",
+					"User not found",
+					"",
+					nil,
+				)
+			}
+			return util.New(
+				500,
+				"USER_FETCH_FAILED",
+				"Failed to retrieve user data",
+				err.Error(),
+				nil,
+			)
+		}
 
-        if req.Username != nil && *req.Username != currentUser.Username {
-            _, err := userRepo.GetByUsername(ctx, *req.Username)
-            if err == nil {
-                return util.New(
-                    409,
-                    "USERNAME_EXISTS",
-                    "Username is already in use. Please choose another username",
-                    "",
-                    nil,
-                )
-            }
-            if !errors.Is(err, gorm.ErrRecordNotFound) {
-                return util.New(
-                    500,
-                    "USERNAME_CHECK_FAILED",
-                    "Failed to check username availability",
-                    err.Error(),
-                    nil,
-                )
-            }
-            currentUser.Username = *req.Username
-            currentUser.IsDefaultUsername = false
-        }
+		if req.Username != nil && *req.Username != currentUser.Username {
+			_, err := userRepo.GetByUsername(ctx, *req.Username)
+			if err == nil {
+				return util.New(
+					409,
+					"USERNAME_EXISTS",
+					"Username is already in use. Please choose another username",
+					"",
+					nil,
+				)
+			}
+			if !errors.Is(err, gorm.ErrRecordNotFound) {
+				return util.New(
+					500,
+					"USERNAME_CHECK_FAILED",
+					"Failed to check username availability",
+					err.Error(),
+					nil,
+				)
+			}
+			currentUser.Username = *req.Username
+			currentUser.IsDefaultUsername = false
+		}
 
-        currentUser.FullName = req.FullName
+		currentUser.FullName = req.FullName
 
-        updatedUser, err := userRepo.Update(ctx, currentUser)
-        if err != nil {
-            return util.New(
-                500,
-                "USER_UPDATE_FAILED",
-                "Failed to update user data",
-                err.Error(),
-                nil,
-            )
-        }
-        profile, err := profileRepo.GetByID(ctx, userID)
+		updatedUser, err := userRepo.Update(ctx, currentUser)
+		if err != nil {
+			return util.New(
+				500,
+				"USER_UPDATE_FAILED",
+				"Failed to update user data",
+				err.Error(),
+				nil,
+			)
+		}
+		profile, err := profileRepo.GetByID(ctx, userID)
 
-        if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
-            return util.New(
-                500,
-                "PROFILE_FETCH_FAILED",
-                "Failed to retrieve profile",
-                err.Error(),
-                nil,
-            )
-        }
-		
-        if errors.Is(err, gorm.ErrRecordNotFound) {
-            profile = &userModel.UserProfile{
-                UserID:         userID,
-                Bio:            req.Bio,
-                ProfilePicture: req.ProfilePicture,
-                Birthday:       req.Birthday,
-                Gender:         req.Gender,
-            }
+		if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
+			return util.New(
+				500,
+				"PROFILE_FETCH_FAILED",
+				"Failed to retrieve profile",
+				err.Error(),
+				nil,
+			)
+		}
 
-            if _, err := profileRepo.Create(ctx, profile); err != nil {
-                return util.New(
-                    500,
-                    "PROFILE_CREATE_FAILED",
-                    "Failed to create profile",
-                    err.Error(),
-                    nil,
-                )
-            }
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			profile = &userModel.UserProfile{
+				UserID:         userID,
+				Bio:            req.Bio,
+				ProfilePicture: req.ProfilePicture,
+				Birthday:       req.Birthday,
+				Gender:         req.Gender,
+			}
 
-            profileCreated = true
-        } else {
-            profile.Bio = req.Bio
-            profile.ProfilePicture = req.ProfilePicture
-            profile.Birthday = req.Birthday
-            profile.Gender = req.Gender
+			if _, err := profileRepo.Create(ctx, profile); err != nil {
+				return util.New(
+					500,
+					"PROFILE_CREATE_FAILED",
+					"Failed to create profile",
+					err.Error(),
+					nil,
+				)
+			}
 
-            if _, err := profileRepo.Update(ctx, profile); err != nil {
-                return util.New(
-                    500,
-                    "PROFILE_UPDATE_FAILED",
-                    "Failed to update profile",
-                    err.Error(),
-                    nil,
-                )
-            }
-        }
+			profileCreated = true
+		} else {
+			profile.Bio = req.Bio
+			profile.ProfilePicture = req.ProfilePicture
+			profile.Birthday = req.Birthday
+			profile.Gender = req.Gender
 
-        response = dto.SaveUserProfileResponse{
-            UserID:         userID,
-            Bio:            profile.Bio,
-            ProfilePicture: profile.ProfilePicture,
-            Birthday:       profile.Birthday,
-            Gender:         profile.Gender,
-            FullName:       updatedUser.FullName,
-            Username:       updatedUser.Username,
-        }
-		
-        return nil
-    })
+			if _, err := profileRepo.Update(ctx, profile); err != nil {
+				return util.New(
+					500,
+					"PROFILE_UPDATE_FAILED",
+					"Failed to update profile",
+					err.Error(),
+					nil,
+				)
+			}
+		}
 
-    if err != nil {
-        logger.Error("Failed to save user profile",
-            zap.String("request_id", requestID),
-            zap.Uint("user_id", userID),
-            zap.Error(err),
-        )
+		response = dto.SaveUserProfileResponse{
+			UserID:         userID,
+			Bio:            profile.Bio,
+			ProfilePicture: profile.ProfilePicture,
+			Birthday:       profile.Birthday,
+			Gender:         profile.Gender,
+			FullName:       updatedUser.FullName,
+			Username:       updatedUser.Username,
+		}
 
-        return nil, err
-    }
+		return nil
+	})
 
-    action := "updated"
-    if profileCreated {
-        action = "created"
-    }
+	if err != nil {
+		logger.Error("Failed to save user profile",
+			zap.String("request_id", requestID),
+			zap.Uint("user_id", userID),
+			zap.Error(err),
+		)
 
-    logger.Info("User profile saved successfully",
-        zap.String("request_id", requestID),
-        zap.Uint("user_id", userID),
-        zap.String("action", action),
-    )
+		return nil, err
+	}
 
-    return &response, nil
+	action := "updated"
+	if profileCreated {
+		action = "created"
+	}
+
+	logger.Info("User profile saved successfully",
+		zap.String("request_id", requestID),
+		zap.Uint("user_id", userID),
+		zap.String("action", action),
+	)
+
+	return &response, nil
 }
-
 
 func (s *UserService) GetUserStatistics(ctx context.Context) (*dto.GetUserStatisticsResponse, error) {
 	totalUsers, err := s.userRepo.GetUsersCount(ctx)

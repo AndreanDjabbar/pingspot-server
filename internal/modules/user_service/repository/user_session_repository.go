@@ -2,7 +2,7 @@ package repository
 
 import (
 	"context"
-	authDTO "pingspot/internal/modules/auth_service/dto"
+	userDTO "pingspot/internal/modules/user_service/dto"
 	userModel "pingspot/internal/modules/user_service/model"
 
 	"gorm.io/gorm"
@@ -14,9 +14,9 @@ type UserSessionRepository interface {
 	GetByID(ctx context.Context, id uint) (*userModel.UserSession, error)
 	GetByRefreshTokenID(ctx context.Context, refreshTokenID string) (*userModel.UserSession, error)
 	Update(ctx context.Context, userSession *userModel.UserSession) error
-	CreateDTO(ctx context.Context, session *authDTO.AuthSession) (*authDTO.AuthSession, error)
-	GetByRefreshTokenIDDTO(ctx context.Context, refreshTokenID string) (*authDTO.AuthSession, error)
-	UpdateDTO(ctx context.Context, session *authDTO.AuthSession) error
+	CreateDTO(ctx context.Context, session *userDTO.AuthSession) (*userDTO.AuthSession, error)
+	GetByRefreshTokenIDDTO(ctx context.Context, refreshTokenID string) (*userDTO.AuthSession, error)
+	UpdateDTO(ctx context.Context, session *userDTO.AuthSession) error
 }
 
 type userSessionRepository struct {
@@ -63,7 +63,7 @@ func (r *userSessionRepository) GetByRefreshTokenID(ctx context.Context, refresh
 	return &userSession, nil
 }
 
-func (r *userSessionRepository) CreateDTO(ctx context.Context, session *authDTO.AuthSession) (*authDTO.AuthSession, error) {
+func (r *userSessionRepository) CreateDTO(ctx context.Context, session *userDTO.AuthSession) (*userDTO.AuthSession, error) {
 	created, err := r.Create(ctx, &userModel.UserSession{
 		UserID:             session.UserID,
 		RefreshTokenID:     session.RefreshTokenID,
@@ -79,7 +79,7 @@ func (r *userSessionRepository) CreateDTO(ctx context.Context, session *authDTO.
 	return toUserSessionDTO(created), nil
 }
 
-func (r *userSessionRepository) GetByRefreshTokenIDDTO(ctx context.Context, refreshTokenID string) (*authDTO.AuthSession, error) {
+func (r *userSessionRepository) GetByRefreshTokenIDDTO(ctx context.Context, refreshTokenID string) (*userDTO.AuthSession, error) {
 	session, err := r.GetByRefreshTokenID(ctx, refreshTokenID)
 	if err != nil {
 		return nil, err
@@ -87,7 +87,7 @@ func (r *userSessionRepository) GetByRefreshTokenIDDTO(ctx context.Context, refr
 	return toUserSessionDTO(session), nil
 }
 
-func (r *userSessionRepository) UpdateDTO(ctx context.Context, session *authDTO.AuthSession) error {
+func (r *userSessionRepository) UpdateDTO(ctx context.Context, session *userDTO.AuthSession) error {
 	return r.Update(ctx, &userModel.UserSession{
 		ID:                 session.ID,
 		UserID:             session.UserID,
@@ -100,8 +100,8 @@ func (r *userSessionRepository) UpdateDTO(ctx context.Context, session *authDTO.
 	})
 }
 
-func toUserSessionDTO(session *userModel.UserSession) *authDTO.AuthSession {
-	return &authDTO.AuthSession{
+func toUserSessionDTO(session *userModel.UserSession) *userDTO.AuthSession {
+	return &userDTO.AuthSession{
 		ID:                 session.ID,
 		UserID:             session.UserID,
 		RefreshTokenID:     session.RefreshTokenID,

@@ -19,3 +19,15 @@ type SaveUserSecurityRequest struct {
 type UpdateEmailNotificationPreferenceRequest struct {
 	IsDisableEmailNotification *bool `json:"isDisableEmailNotification" validate:"required"`
 }
+
+type CreateUserRequest struct {
+	ID                         uint    `json:"id"`
+	Username                   string  `json:"username"`
+	Email                      string  `json:"email"`
+	Password                   *string `json:"-"`
+	FullName                   string  `json:"fullName"`
+	Provider                   string  `json:"provider"`
+	IsVerified                 bool    `json:"isVerified"`
+	ProviderID                 *string `json:"providerId,omitempty"`
+	IsDisableEmailNotification bool    `json:"isDisableEmailNotification"`
+}
