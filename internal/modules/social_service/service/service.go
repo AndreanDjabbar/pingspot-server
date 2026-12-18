@@ -10,7 +10,6 @@ import (
 	"pingspot/internal/modules/social_service/dto"
 	socialModel "pingspot/internal/modules/social_service/model"
 	socialRepository "pingspot/internal/modules/social_service/repository"
-	userRepository "pingspot/internal/modules/user_service/repository"
 	"pingspot/internal/task"
 	"pingspot/internal/util"
 	"strconv"
@@ -20,16 +19,21 @@ import (
 
 type SocialService struct {
 	followRepo socialRepository.FollowRepository
-	userRepo   userRepository.UserRepository
+	userReader UserReader
 	txManager  database.TransactionManager
 	outboxRepo outboxRepository.OutboxRepository
 }
 
-func NewSocialService(txManager database.TransactionManager, followRepo socialRepository.FollowRepository, userRepo userRepository.UserRepository, outboxRepo outboxRepository.OutboxRepository) *SocialService {
+func NewSocialService(
+	txManager database.TransactionManager,
+	followRepo socialRepository.FollowRepository,
+	userReader UserReader,
+	outboxRepo outboxRepository.OutboxRepository,
+) *SocialService {
 	return &SocialService{
 		txManager:  txManager,
 		followRepo: followRepo,
-		userRepo:   userRepo,
+		userReader: userReader,
 		outboxRepo: outboxRepo,
 	}
 }
@@ -39,7 +43,7 @@ func (s *SocialService) Follow(
 	userID uint,
 	req dto.FollowRequest,
 ) (*dto.FollowResponse, error) {
-	currentUser, err := s.userRepo.GetByID(ctx, userID)
+	currentUser, err := s.userReader.GetUserIdentityByID(ctx, userID)
 	if err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return nil, util.New(404, "USER_NOT_FOUND", "User not found", "", nil)
@@ -159,7 +163,7 @@ func (s *SocialService) GetFollowing(ctx context.Context, followingID uint, foll
 func (s *SocialService) GetUserConnectionsFollowers(ctx context.Context, userID uint, cursorID *string) (*dto.GetUserConnectionsFollowersResponse, error) {
 	const limit = 10
 
-	userData, err := s.userRepo.GetByID(ctx, userID)
+	userData, err := s.userReader.GetUserIdentityByID(ctx, userID)
 	if err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return nil, util.New(404, "USER_NOT_FOUND", "User not found", "", nil)
@@ -192,7 +196,7 @@ func (s *SocialService) GetUserConnectionsFollowers(ctx context.Context, userID 
 func (s *SocialService) GetUserConnectionsFollowing(ctx context.Context, userID uint, cursorID *string) (*dto.GetUserConnectionsFollowingResponse, error) {
 	const limit = 10
 
-	userData, err := s.userRepo.GetByID(ctx, userID)
+	userData, err := s.userReader.GetUserIdentityByID(ctx, userID)
 	if err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return nil, util.New(404, "USER_NOT_FOUND", "User not found", "", nil)

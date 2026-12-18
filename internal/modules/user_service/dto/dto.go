@@ -27,6 +27,11 @@ type UserDetails struct {
 	UpdatedAt                  time.Time          `json:"updatedAt"`
 }
 
+type UserIdentity struct {
+	ID       uint   `json:"id"`
+	Username string `json:"username"`
+}
+
 type UserProfileDetails struct {
 	ID             uint    `json:"id"`
 	UserID         uint    `json:"userId"`

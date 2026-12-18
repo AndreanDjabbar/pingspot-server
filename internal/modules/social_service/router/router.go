@@ -1,31 +1,20 @@
 package router
 
 import (
-	"pingspot/internal/modules/social_service/handler"
-	socialRepository "pingspot/internal/modules/social_service/repository"
-	"pingspot/internal/modules/social_service/service"
-	userRepository "pingspot/internal/modules/user_service/repository"
 	"pingspot/internal/infrastructure/database"
-	"pingspot/internal/middleware"
 	idempotentRepository "pingspot/internal/infrastructure/idempotency/repository"
-	outboxRepository "pingspot/internal/infrastructure/outbox/repository"
+	"pingspot/internal/middleware"
+	"pingspot/internal/modules/social_service/handler"
 	"time"
 
 	"github.com/gofiber/fiber/v2"
 )
 
-func RegisterSocialRoutes(app *fiber.App) {
+func Register(apiRoute fiber.Router, socialHandler *handler.SocialHandler) {
 	db := database.GetPostgresDB()
-	userRepo := userRepository.NewUserRepository(db)
-	followRepo := socialRepository.NewFollowRepository(db)
 	idempotencyRepo := idempotentRepository.NewIdempotencyRepository(db)
-	outboxRepo := outboxRepository.NewOutboxRepository(db)
-	transactionManager := database.NewTransactionManager(db)
 
-	socialService := service.NewSocialService(transactionManager, followRepo, userRepo, outboxRepo)
-	socialHandler := handler.NewSocialHandler(socialService)
-
-	followRoute := app.Group("/pingspot/api/social/follow", middleware.ValidateAccessToken())
+	followRoute := apiRoute.Group("/social/follow", middleware.ValidateAccessToken())
 
 	followRoute.Post("/",
 		middleware.TimeoutMiddleware(10*time.Second),
@@ -49,7 +38,7 @@ func RegisterSocialRoutes(app *fiber.App) {
 		socialHandler.GetFollowDataHandler,
 	)
 
-	connectionRoute := app.Group("/pingspot/api/social/connection", middleware.ValidateAccessToken())
+	connectionRoute := apiRoute.Group("/social/connection", middleware.ValidateAccessToken())
 
 	connectionRoute.Get(
 		"/:userID/user/followers",

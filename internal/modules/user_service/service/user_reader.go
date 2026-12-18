@@ -9,6 +9,18 @@ import (
 	"gorm.io/gorm"
 )
 
+func (s *UserService) GetUserIdentityByID(ctx context.Context, userID uint) (*userDTO.UserIdentity, error) {
+	user, err := s.userRepo.GetByID(ctx, userID)
+	if err != nil {
+		return nil, err
+	}
+
+	return &userDTO.UserIdentity{
+		ID:       user.ID,
+		Username: user.Username,
+	}, nil
+}
+
 func (s *UserService) IsEmailExist(ctx context.Context, email string) (bool, error) {
 	_, err := s.userRepo.GetAuthUserByEmail(ctx, email)
 	if err != nil {

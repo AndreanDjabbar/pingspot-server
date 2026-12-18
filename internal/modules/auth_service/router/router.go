@@ -1,33 +1,17 @@
 package router
 
 import (
-	"pingspot/internal/infrastructure/database"
-	"pingspot/internal/infrastructure/redis"
 	"pingspot/internal/middleware"
 	"pingspot/internal/modules/auth_service/handler"
-	"pingspot/internal/modules/auth_service/service"
-	userRepository "pingspot/internal/modules/user_service/repository"
-	userServicePkg "pingspot/internal/modules/user_service/service"
 	"time"
 
 	"github.com/gofiber/adaptor/v2"
 	"github.com/gofiber/fiber/v2"
 )
 
-func RegisterAuthRoutes(app *fiber.App) {
-	db := database.GetPostgresDB()
-	rdb := redis.GetRedis()
+func Register(apiRoute fiber.Router, authHandler *handler.AuthHandler) {
 
-	userRepo := userRepository.NewUserRepository(db)
-	userProfileRepo := userRepository.NewUserProfileRepository(db)
-	userSessionRepo := userRepository.NewUserSessionRepository(db)
-	cacheRepo := redis.NewCacheRepository(&rdb)
-	transactionManager := database.NewTransactionManager(db)
-	userService := userServicePkg.NewUserService(transactionManager, userRepo, userProfileRepo, userSessionRepo)
-	authService := service.NewAuthService(userService, userService, cacheRepo)
-	authHandler := handler.NewAuthHandler(authService)
-
-	authRoute := app.Group("/pingspot/api/auth")
+	authRoute := apiRoute.Group("/auth")
 
 	authRoute.Post("/verification",
 		middleware.TimeoutMiddleware(10*time.Second),

@@ -1,29 +1,15 @@
 package router
 
 import (
-	"pingspot/internal/infrastructure/database"
 	"pingspot/internal/middleware"
 	"pingspot/internal/modules/user_service/handler"
-	"pingspot/internal/modules/user_service/repository"
-	"pingspot/internal/modules/user_service/service"
 	"time"
 
 	"github.com/gofiber/fiber/v2"
 )
 
-func RegisterUserRoutes(app *fiber.App) {
-	db := database.GetPostgresDB()
-
-	transactionManager := database.NewTransactionManager(db)
-	userRepo := repository.NewUserRepository(db)
-	userProfileRepo := repository.NewUserProfileRepository(db)
-	userSessionRepo := repository.NewUserSessionRepository(db)
-
-	userService := service.NewUserService(transactionManager, userRepo, userProfileRepo, userSessionRepo)
-
-	userHandler := handler.NewUserHandler(userService)
-
-	userRoute := app.Group("/pingspot/api/user", middleware.ValidateAccessToken())
+func Register(apiRoute fiber.Router, userHandler *handler.UserHandler) {
+	userRoute := apiRoute.Group("/user", middleware.ValidateAccessToken())
 
 	userRoute.Get("/statistics",
 		middleware.TimeoutMiddleware(15*time.Second),
@@ -55,8 +41,7 @@ func RegisterUserRoutes(app *fiber.App) {
 		})),
 		userHandler.GetUserSearch,
 	)
-
-	profileRoute := app.Group("/pingspot/api/user/profile", middleware.ValidateAccessToken())
+	profileRoute := apiRoute.Group("/user/profile", middleware.ValidateAccessToken())
 
 	profileRoute.Get("/",
 		middleware.TimeoutMiddleware(5*time.Second),
@@ -86,7 +71,7 @@ func RegisterUserRoutes(app *fiber.App) {
 		userHandler.SaveUserProfileHandler,
 	)
 
-	securityRoute := app.Group("/pingspot/api/user/security", middleware.ValidateAccessToken())
+	securityRoute := apiRoute.Group("/user/security", middleware.ValidateAccessToken())
 
 	securityRoute.Post("/",
 		middleware.TimeoutMiddleware(10*time.Second),

@@ -2,25 +2,14 @@ package router
 
 import (
 	"pingspot/internal/modules/notification_service/handler"
-	userRepo "pingspot/internal/modules/user_service/repository"
-	notificationRepo "pingspot/internal/modules/notification_service/repository"
-	"pingspot/internal/modules/notification_service/service"
-	"pingspot/internal/infrastructure/database"
 	"pingspot/internal/middleware"
 	"time"
 
 	"github.com/gofiber/fiber/v2"
 )
 
-func RegisterNotificationRoutes(app *fiber.App) {
-	db := database.GetPostgresDB()
-	userRepo := userRepo.NewUserRepository(db)
-	notificationRepo := notificationRepo.NewNotificationRepository(db)
-	transactionManager := database.NewTransactionManager(db)
-	notificationService := service.NewNotificationService(transactionManager, notificationRepo, userRepo)
-	notificationHandler := handler.NewNotificationHandler(notificationService)
-
-	notificationRoute := app.Group("/pingspot/api/notification", middleware.ValidateAccessToken())
+func Register(apiRoute fiber.Router, notificationHandler *handler.NotificationHandler) {
+	notificationRoute := apiRoute.Group("/notification", middleware.ValidateAccessToken())
 
 	notificationRoute.Get(
 		"/",

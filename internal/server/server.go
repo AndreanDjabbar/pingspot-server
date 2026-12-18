@@ -1,13 +1,17 @@
 package server
 
 import (
+	"fmt"
+	"pingspot/internal/bootstrap"
+	"pingspot/internal/infrastructure/database"
+	"pingspot/internal/infrastructure/redis"
 	"pingspot/internal/logger"
 	"pingspot/internal/middleware"
 	"pingspot/internal/util"
 
 	"github.com/gofiber/fiber/v2"
 	"github.com/gofiber/fiber/v2/middleware/cors"
-	"github.com/gofiber/swagger"
+	"github.com/hibiken/asynq"
 )
 
 type FiberServer struct {
@@ -37,13 +41,21 @@ func New() *FiberServer {
 	app.Use(middleware.LoggingMiddleware())
 	app.Use(middleware.GlobalRateLimiterMiddleware())
 
-	defaultRoute := app.Group("/pingspot/api")
+	postgreDB := database.GetPostgresDB()
+	redisClient := redis.GetRedis()
+	mongoDB := database.GetMongoDB()
+	transactionManager := database.NewTransactionManager(database.GetPostgresDB())
+	redisAddress := fmt.Sprintf("%s:%s", util.RedisHost(), util.RedisPort())
+	client := asynq.NewClient(asynq.RedisClientOpt{Addr: redisAddress})
 
-	if util.NodeEnv() == "development" {
-		defaultRoute.Get("/swagger/*", swagger.HandlerDefault)
-	}
-
-	RegisterRoutes(app)
+	dependencies := bootstrap.NewDependencies(
+		postgreDB,
+		&redisClient,
+		transactionManager,
+		mongoDB,
+		client,
+	)
+	bootstrap.NewRoutes(app, dependencies)
 
 	return &FiberServer{
 		App: app,
