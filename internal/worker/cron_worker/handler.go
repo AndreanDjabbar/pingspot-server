@@ -17,7 +17,7 @@ import (
 	"gorm.io/gorm"
 )
 
-type cronHandler struct {
+type CronHandler struct {
 	txManager    database.TransactionManager
 	reportRepo   repository.ReportRepository
 	userRepo     userRepository.UserRepository
@@ -26,8 +26,8 @@ type cronHandler struct {
 	outboxRepo   outboxRepository.OutboxRepository
 }
 
-func newCronHandler(txManager database.TransactionManager, reportRepo repository.ReportRepository, userRepo userRepository.UserRepository, tasksService task.TaskService, followRepo socialRepository.FollowRepository, outboxRepo outboxRepository.OutboxRepository) *cronHandler {
-	return &cronHandler{
+func NewCronHandler(txManager database.TransactionManager, reportRepo repository.ReportRepository, userRepo userRepository.UserRepository, tasksService task.TaskService, followRepo socialRepository.FollowRepository, outboxRepo outboxRepository.OutboxRepository) *CronHandler {
+	return &CronHandler{
 		txManager:    txManager,
 		reportRepo:   reportRepo,
 		userRepo:     userRepo,
@@ -157,7 +157,7 @@ func getAutoResolveRemainingDayEmailTemplate() string {
 </html>`
 }
 
-func (h *cronHandler) checkPotentiallyResolvedReport() error {
+func (h *CronHandler) checkPotentiallyResolvedReport() error {
 	logger.Info("Executing CheckPotentiallyResolvedReport cron job")
 	ctx := context.Background()
 	reports, err := h.reportRepo.GetByReportStatus(ctx, "POTENTIALLY_RESOLVED")
@@ -187,7 +187,7 @@ func (h *cronHandler) checkPotentiallyResolvedReport() error {
 	return nil
 }
 
-func (h *cronHandler) expireOldReports() error {
+func (h *CronHandler) expireOldReports() error {
 	logger.Info("Executing ExpireOldReports cron job")
 	ctx := context.Background()
 
@@ -247,7 +247,7 @@ func (h *cronHandler) expireOldReports() error {
 	return nil
 }
 
-func (h *cronHandler) hardDeleteOldReports() error {
+func (h *CronHandler) hardDeleteOldReports() error {
 	logger.Info("Executing HardDeleteOldReports cron job")
 	ctx := context.Background()
 

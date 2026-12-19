@@ -107,11 +107,6 @@ func main() {
 	workerClient := workerServer.GetClient()
 	defer workerClient.Close()
 
-	go func() {
-		logger.Info("Starting cron jobs")
-		cronWorker.StartCron(workerClient)
-	}()
-
 	postgreDB := database.GetPostgresDB()
 	redisInfra := redis.GetRedis()
 	mongoDB := database.GetMongoDB()
@@ -123,9 +118,14 @@ func main() {
 		&redisInfra,
 		transactionManager,
 		mongoDB,
-		redisClient,
+		workerClient,
 	)
-	
+
+	go func() {
+		logger.Info("Starting cron jobs")
+		cronWorker.StartCron(dependencies.CronHandler)
+	}()
+
 	registerHandlers := func(mux *asynq.ServeMux) {
 		bootstrap.RegisterWorkerHandlers(mux, dependencies)
 	}
