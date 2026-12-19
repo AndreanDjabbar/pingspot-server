@@ -27,11 +27,10 @@ import (
 	"gorm.io/gorm"
 )
 
-
 type Dependencies struct {
-    AuthHandler         *authHandler.AuthHandler
-    UserHandler         *userHandler.UserHandler
-    SocialHandler       *socialHandler.SocialHandler
+	AuthHandler         *authHandler.AuthHandler
+	UserHandler         *userHandler.UserHandler
+	SocialHandler       *socialHandler.SocialHandler
 	ReportHandler       *reportHandler.ReportHandler
 	NotificationHandler *notificationHandler.NotificationHandler
 }
@@ -48,7 +47,7 @@ func NewDependencies(
 	userSessionRepo := userRepository.NewUserSessionRepository(postgreDB)
 
 	followRepo := socialRepository.NewFollowRepository(postgreDB)
-	
+
 	outboxRepo := outboxRepository.NewOutboxRepository(postgreDB)
 
 	reportRepo := reportRepository.NewReportRepository(postgreDB)
@@ -73,8 +72,7 @@ func NewDependencies(
 		reportRepo,
 		reportLocationRepo, reportReactionRepo,
 		reportImageRepo,
-		userRepo,
-		userProfileRepo,
+		userServ,
 		reportProgressRepo,
 		reportVoteRepo,
 		taskServ,

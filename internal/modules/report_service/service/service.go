@@ -12,7 +12,6 @@ import (
 	reportModel "pingspot/internal/modules/report_service/model"
 	reportRepository "pingspot/internal/modules/report_service/repository"
 	socialRepository "pingspot/internal/modules/social_service/repository"
-	userRepository "pingspot/internal/modules/user_service/repository"
 	"pingspot/internal/task"
 	"pingspot/internal/util"
 	"regexp"
@@ -398,8 +397,7 @@ type ReportService struct {
 	reportVoteRepo     reportRepository.ReportVoteRepository
 	reportProgressRepo reportRepository.ReportProgressRepository
 	tasksService       task.TaskService
-	userRepo           userRepository.UserRepository
-	userProfileRepo    userRepository.UserProfileRepository
+	userReader         UserReader
 	reportCommentRepo  reportRepository.ReportCommentRepository
 	reportSavedRepo    reportRepository.ReportSavedRepository
 	followRepo         socialRepository.FollowRepository
@@ -412,8 +410,7 @@ func NewreportService(
 	locationRepo reportRepository.ReportLocationRepository,
 	reportReaction reportRepository.ReportReactionRepository,
 	imageRepo reportRepository.ReportImageRepository,
-	userRepo userRepository.UserRepository,
-	userProfileRepo userRepository.UserProfileRepository,
+	userReader UserReader,
 	reportProgressRepo reportRepository.ReportProgressRepository,
 	reportVoteRepo reportRepository.ReportVoteRepository,
 	tasksService task.TaskService,
@@ -427,10 +424,9 @@ func NewreportService(
 		reportRepo:         reportRepo,
 		reportLocationRepo: locationRepo,
 		reportImageRepo:    imageRepo,
-		userRepo:           userRepo,
+		userReader:         userReader,
 		reportReactionRepo: reportReaction,
 		reportProgressRepo: reportProgressRepo,
-		userProfileRepo:    userProfileRepo,
 		reportVoteRepo:     reportVoteRepo,
 		tasksService:       tasksService,
 		reportCommentRepo:  reportCommentRepo,
@@ -480,7 +476,7 @@ func (s *ReportService) CreateReport(ctx context.Context, userID uint, req dto.C
 	var currentUser *dto.ReportUserDTO
 	err := s.txManager.Transaction(ctx, func(tx *gorm.DB) error {
 		var err error
-		user, err := s.userRepo.GetByID(ctx, userID)
+		user, err := s.userReader.GetUserByID(ctx, userID)
 		if err != nil {
 			return util.New(500, "USER_GET_FAILED", "Failed to retrieve user information", err.Error(), nil)
 		}
@@ -728,7 +724,7 @@ func (s *ReportService) GetAllReport(ctx context.Context, userID, cursorID, repo
 	var fullReports []dto.Report
 
 	for _, report := range *reports {
-		reportOwnerModel, err := s.userRepo.GetByID(ctx, report.UserID)
+		reportOwnerModel, err := s.userReader.GetUserByID(ctx, report.UserID)
 		if err != nil {
 			return nil, util.New(500, "USER_FETCH_FAILED", "Failed to retrieve report owner", err.Error(), nil)
 		}
@@ -898,7 +894,7 @@ func (s *ReportService) GetReportByID(ctx context.Context, userID, reportID uint
 		}
 		return nil, util.New(500, "REPORT_FETCH_FAILED", "Failed to retrieve report", err.Error(), nil)
 	}
-	reportOwnerModel, err := s.userRepo.GetByID(ctx, report.UserID)
+	reportOwnerModel, err := s.userReader.GetUserByID(ctx, report.UserID)
 	if err != nil {
 		return nil, util.New(500, "USER_FETCH_FAILED", "Failed to retrieve report owner", err.Error(), nil)
 	}
@@ -1150,7 +1146,7 @@ func (s *ReportService) ReactToReport(ctx context.Context, userID uint, reportID
 		return nil, util.New(500, "REPORT_FETCH_FAILED", "Failed to retrieve report", err.Error(), nil)
 	}
 
-	reactorUserModel, err := s.userRepo.GetByID(ctx, userID)
+	reactorUserModel, err := s.userReader.GetUserByID(ctx, userID)
 	if err != nil {
 		return nil, util.New(500, "USER_FETCH_FAILED", "Failed to retrieve user data", err.Error(), nil)
 	}
@@ -1282,7 +1278,7 @@ func (s *ReportService) VoteToReport(ctx context.Context, userID uint, reportID 
 			}
 		}
 		if report.UserID != userID {
-			voterUserModel, err := s.userRepo.GetByID(ctx, userID)
+			voterUserModel, err := s.userReader.GetUserByID(ctx, userID)
 			if err != nil {
 				return util.New(500, "USER_FETCH_FAILED", "Failed to retrieve user data", err.Error(), nil)
 			}
@@ -1305,7 +1301,7 @@ func (s *ReportService) VoteToReport(ctx context.Context, userID uint, reportID 
 		return nil, err
 	}
 	if potentiallyResolvedReport != nil {
-		reportOwnerModel, err := s.userRepo.GetByID(ctx, potentiallyResolvedReport.UserID)
+		reportOwnerModel, err := s.userReader.GetUserByID(ctx, potentiallyResolvedReport.UserID)
 		if err != nil {
 			return nil, util.New(500, "USER_FETCH_FAILED", "Failed to retrieve report owner", err.Error(), nil)
 		}
@@ -1515,7 +1511,7 @@ func (s *ReportService) CreateReportComment(ctx context.Context, userID, reportI
 	}
 	newCommentID := reportCommentCreated.ID.Hex()
 
-	commenterModel, err := s.userRepo.GetByID(ctx, userID)
+	commenterModel, err := s.userReader.GetUserByID(ctx, userID)
 	if err != nil {
 		return nil, util.New(500, "USER_FETCH_FAILED", "Failed to retrieve user data", err.Error(), nil)
 	}
@@ -1679,7 +1675,7 @@ func (s *ReportService) GetReportComments(ctx context.Context, reportID uint, cu
 			}
 		}
 	}
-	users, err := s.userRepo.GetByIDs(ctx, userIDs)
+	users, err := s.userReader.GetUsersByIDs(ctx, userIDs)
 	if err != nil {
 		return nil, util.New(500, "USER_FETCH_FAILED", "Failed to retrieve user data", err.Error(), nil)
 	}
@@ -1840,7 +1836,7 @@ func (s *ReportService) GetReportCommentReplies(ctx context.Context, rootID stri
 		userIDs = append(userIDs, id)
 	}
 
-	users, err := s.userRepo.GetByIDs(ctx, userIDs)
+	users, err := s.userReader.GetUsersByIDs(ctx, userIDs)
 	if err != nil {
 		return nil, util.New(500, "USER_FETCH_FAILED", "Failed to retrieve user data", err.Error(), nil)
 	}
@@ -1875,7 +1871,7 @@ func (s *ReportService) GetReportCommentReplies(ctx context.Context, rootID stri
 }
 
 func (s *ReportService) SaveReport(ctx context.Context, userID uint, reportID uint, save bool) (*dto.SaveReportResponse, error) {
-	_, err := s.userRepo.GetByID(ctx, userID)
+	_, err := s.userReader.GetUserByID(ctx, userID)
 	if err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return nil, util.New(
