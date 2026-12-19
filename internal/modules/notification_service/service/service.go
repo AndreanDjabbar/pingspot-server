@@ -7,7 +7,6 @@ import (
 	"pingspot/internal/modules/notification_service/dto"
 	notificationModel "pingspot/internal/modules/notification_service/model"
 	notificationRepo "pingspot/internal/modules/notification_service/repository"
-	userRepo "pingspot/internal/modules/user_service/repository"
 	"pingspot/internal/util"
 	"time"
 
@@ -17,20 +16,20 @@ import (
 
 type NotificationService struct {
 	notificationRepo notificationRepo.NotificationRepository
-	userRepo         userRepo.UserRepository
+	userReader         UserReader
 	txManager        database.TransactionManager
 }
 
-func NewNotificationService(txManager database.TransactionManager, notificationRepo notificationRepo.NotificationRepository, userRepo userRepo.UserRepository) *NotificationService {
+func NewNotificationService(txManager database.TransactionManager, notificationRepo notificationRepo.NotificationRepository, userReader UserReader) *NotificationService {
 	return &NotificationService{
 		txManager:        txManager,
 		notificationRepo: notificationRepo,
-		userRepo:         userRepo,
+		userReader:         userReader,
 	}
 }
 
 func (s *NotificationService) GetNotifications(ctx context.Context, userID uint) (*dto.GetNotificationsResponse, error) {
-	existingUser, err := s.userRepo.GetByID(ctx, userID)
+	existingUser, err := s.userReader.GetUserByID(ctx, userID)
 	if err != nil {
 		logger.Error("Failed to get user by ID", zap.Error(err))
 		return nil, util.New(500, "USER_FETCH_FAILED", "Failed to retrieve user", err.Error(), nil)
@@ -65,7 +64,7 @@ func (s *NotificationService) GetNotifications(ctx context.Context, userID uint)
 }
 
 func (s *NotificationService) MarkNotificationAsRead(ctx context.Context, userID uint, notificationID uint) error {
-	existingUser, err := s.userRepo.GetByID(ctx, userID)
+	existingUser, err := s.userReader.GetUserByID(ctx, userID)
 	if err != nil {
 		logger.Error("Failed to get user by ID", zap.Error(err))
 		return util.New(500, "USER_FETCH_FAILED", "Failed to retrieve user", err.Error(), nil)
@@ -106,7 +105,7 @@ func (s *NotificationService) MarkNotificationAsRead(ctx context.Context, userID
 }
 
 func (s *NotificationService) MarkAllNotificationsAsRead(ctx context.Context, userID uint) error {
-	existingUser, err := s.userRepo.GetByID(ctx, userID)
+	existingUser, err := s.userReader.GetUserByID(ctx, userID)
 	if err != nil {
 		logger.Error("Failed to get user by ID", zap.Error(err))
 		return util.New(500, "USER_FETCH_FAILED", "Failed to retrieve user", err.Error(), nil)
@@ -131,7 +130,7 @@ func (s *NotificationService) MarkAllNotificationsAsRead(ctx context.Context, us
 }
 
 func (s *NotificationService) DeleteNotification(ctx context.Context, userID uint, notificationID uint) error {
-	existingUser, err := s.userRepo.GetByID(ctx, userID)
+	existingUser, err := s.userReader.GetUserByID(ctx, userID)
 	if err != nil {
 		logger.Error("Failed to get user by ID", zap.Error(err))
 		return util.New(500, "USER_FETCH_FAILED", "Failed to retrieve user", err.Error(), nil)
@@ -168,7 +167,7 @@ func (s *NotificationService) DeleteNotification(ctx context.Context, userID uin
 }
 
 func (s *NotificationService) DeleteAllNotifications(ctx context.Context, userID uint) error {
-	existingUser, err := s.userRepo.GetByID(ctx, userID)
+	existingUser, err := s.userReader.GetUserByID(ctx, userID)
 	if err != nil {
 		logger.Error("Failed to get user by ID", zap.Error(err))
 		return util.New(500, "USER_FETCH_FAILED", "Failed to retrieve user", err.Error(), nil)

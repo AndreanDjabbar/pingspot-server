@@ -5,8 +5,11 @@ import (
 	"fmt"
 	"os"
 	"os/signal"
+	"pingspot/internal/bootstrap"
 	"pingspot/internal/config"
 	"pingspot/internal/infrastructure/database"
+	outboxRepository "pingspot/internal/infrastructure/outbox/repository"
+	outbox "pingspot/internal/infrastructure/outbox/service"
 	"pingspot/internal/infrastructure/redis"
 	"pingspot/internal/logger"
 	"pingspot/internal/server"
@@ -14,8 +17,6 @@ import (
 	"pingspot/internal/util"
 	asynqWorker "pingspot/internal/worker/asynq_worker"
 	cronWorker "pingspot/internal/worker/cron_worker"
-	outbox "pingspot/internal/infrastructure/outbox/service"
-	outboxRepository "pingspot/internal/infrastructure/outbox/repository"
 	"pingspot/migration"
 	"strconv"
 	"syscall"
@@ -78,7 +79,7 @@ func main() {
 		if err := os.MkdirAll("uploads/main/report/progress", os.ModePerm); err != nil {
 			logger.Error("Failed to create uploads/main/report/progress directory", zap.Error(err))
 		}
-		
+
 		if err := os.MkdirAll("uploads/main/report/comments", os.ModePerm); err != nil {
 			logger.Error("Failed to create uploads/main/report/comments directory", zap.Error(err))
 		}
@@ -88,11 +89,11 @@ func main() {
 	redisAddress := fmt.Sprintf("%s:%s", util.RedisHost(), util.RedisPort())
 	redisClient := asynq.NewClient(asynq.RedisClientOpt{Addr: redisAddress})
 	defer redisClient.Close()
-	
+
 	tasksService := task.NewTaskService(redisClient)
 
 	outboxService := outbox.NewOutboxService(outboxRepo, tasksService)
-		ctx, stop := signal.NotifyContext(
+	ctx, stop := signal.NotifyContext(
 		context.Background(),
 		os.Interrupt,
 		syscall.SIGTERM,
@@ -102,17 +103,37 @@ func main() {
 	go outboxService.Run(ctx)
 
 	workerServer := asynqWorker.NewWorkerServer(redisConfig)
-	client := workerServer.GetClient()
-	defer client.Close()
-	
+
+	workerClient := workerServer.GetClient()
+	defer workerClient.Close()
+
 	go func() {
 		logger.Info("Starting cron jobs")
-		cronWorker.StartCron(client)
+		cronWorker.StartCron(workerClient)
 	}()
+
+	postgreDB := database.GetPostgresDB()
+	redisInfra := redis.GetRedis()
+	mongoDB := database.GetMongoDB()
+
+	transactionManager := database.NewTransactionManager(postgreDB)
+
+	dependencies := bootstrap.NewDependencies(
+		postgreDB,
+		&redisInfra,
+		transactionManager,
+		mongoDB,
+		redisClient,
+	)
+	
+	registerHandlers := func(mux *asynq.ServeMux) {
+		bootstrap.RegisterWorkerHandlers(mux, dependencies)
+	}
 
 	go func() {
 		logger.Info("Starting Asynq worker server")
-		if err := workerServer.Run(); err != nil {
+
+		if err := workerServer.Run(registerHandlers); err != nil {
 			logger.Error("Asynq worker server error", zap.Error(err))
 		}
 	}()

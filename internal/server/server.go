@@ -44,7 +44,7 @@ func New() *FiberServer {
 	postgreDB := database.GetPostgresDB()
 	redisClient := redis.GetRedis()
 	mongoDB := database.GetMongoDB()
-	transactionManager := database.NewTransactionManager(database.GetPostgresDB())
+	transactionManager := database.NewTransactionManager(postgreDB)
 	redisAddress := fmt.Sprintf("%s:%s", util.RedisHost(), util.RedisPort())
 	client := asynq.NewClient(asynq.RedisClientOpt{Addr: redisAddress})
 

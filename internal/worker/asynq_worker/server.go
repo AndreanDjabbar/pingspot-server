@@ -36,10 +36,10 @@ func NewWorkerServer(cfg config.RedisConfig) *WorkerServer {
 	}
 }
 
-func (w *WorkerServer) Run() error {
+func (w *WorkerServer) Run(registerHandlers func(*asynq.ServeMux)) error {
 	mux := asynq.NewServeMux()
 
-	RegisterAllHandlers(mux)
+	registerHandlers(mux)
 	if err := w.server.Run(mux); err != nil {
 		logger.Error("❌ Asynq server failed to start", zap.Error(err))
 		return err

@@ -30,7 +30,7 @@ type emailNotificationRecipient struct {
 	IsDisableEmailNotification bool
 }
 
-type taskHandler struct {
+type TaskHandler struct {
 	txManager           database.TransactionManager
 	reportRepo          reportRepo.ReportRepository
 	notificationRepo    notificationRepo.NotificationRepository
@@ -41,8 +41,8 @@ type taskHandler struct {
 	notificationService notification_service.NotificationService
 }
 
-func newTaskHandler(txManager database.TransactionManager, cacheRepo redisRepo.CacheRepository, reportRepo reportRepo.ReportRepository, notificationRepo notificationRepo.NotificationRepository, socialRepo socialRepo.FollowRepository, userRepo userRepo.UserRepository, outboxRepo outboxRepository.OutboxRepository, notificationService notification_service.NotificationService) *taskHandler {
-	return &taskHandler{
+func NewTaskHandler(txManager database.TransactionManager, cacheRepo redisRepo.CacheRepository, reportRepo reportRepo.ReportRepository, notificationRepo notificationRepo.NotificationRepository, socialRepo socialRepo.FollowRepository, userRepo userRepo.UserRepository, outboxRepo outboxRepository.OutboxRepository, notificationService notification_service.NotificationService) *TaskHandler {
+	return &TaskHandler{
 		txManager:           txManager,
 		reportRepo:          reportRepo,
 		notificationRepo:    notificationRepo,
@@ -359,7 +359,7 @@ func getNewReportEmailTemplate() string {
 </html>`
 }
 
-func (h *taskHandler) autoResolveReportHandler(ctx context.Context, t *asynq.Task) error {
+func (h *TaskHandler) AutoResolveReportHandler(ctx context.Context, t *asynq.Task) error {
 	var payload task.UpdateProgressPayload
 	if err := json.Unmarshal(t.Payload(), &payload); err != nil {
 		return err
@@ -415,7 +415,7 @@ func (h *taskHandler) autoResolveReportHandler(ctx context.Context, t *asynq.Tas
 	return err
 }
 
-func (h *taskHandler) CreateNotificationHandler(
+func (h *TaskHandler) CreateNotificationHandler(
 	ctx context.Context,
 	t *asynq.Task,
 ) error {
@@ -438,7 +438,7 @@ func (h *taskHandler) CreateNotificationHandler(
 	return h.notificationService.CreateNotification(ctx, input)
 }
 
-func (h *taskHandler) SendFollowerReportNotificationHandler(ctx context.Context, t *asynq.Task) error {
+func (h *TaskHandler) SendFollowerReportNotificationHandler(ctx context.Context, t *asynq.Task) error {
 	var payload task.SendFollowerReportNotificationPayload
 	if err := json.Unmarshal(t.Payload(), &payload); err != nil {
 		return fmt.Errorf("failed to unmarshal payload: %w", err)
@@ -523,7 +523,7 @@ func (h *taskHandler) SendFollowerReportNotificationHandler(ctx context.Context,
 	return nil
 }
 
-func (h *taskHandler) SendReportCommentNotificationHandler(ctx context.Context, t *asynq.Task) error {
+func (h *TaskHandler) SendReportCommentNotificationHandler(ctx context.Context, t *asynq.Task) error {
 	var payload task.SendReportCommentNotificationPayload
 
 	if err := json.Unmarshal(t.Payload(), &payload); err != nil {

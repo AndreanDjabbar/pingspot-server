@@ -18,6 +18,7 @@ import (
 	userRepository "pingspot/internal/modules/user_service/repository"
 	userService "pingspot/internal/modules/user_service/service"
 	taskService "pingspot/internal/task"
+	asynqWorker "pingspot/internal/worker/asynq_worker"
 
 	redisInfra "pingspot/internal/infrastructure/redis"
 
@@ -33,6 +34,7 @@ type Dependencies struct {
 	SocialHandler       *socialHandler.SocialHandler
 	ReportHandler       *reportHandler.ReportHandler
 	NotificationHandler *notificationHandler.NotificationHandler
+	TaskHandler 	   	*asynqWorker.TaskHandler
 }
 
 func NewDependencies(
@@ -81,7 +83,17 @@ func NewDependencies(
 		followRepo,
 		outboxRepo,
 	)
-	notificationServ := notificationService.NewNotificationService(txManager, notificationRepo, userRepo)
+	notificationServ := notificationService.NewNotificationService(txManager, notificationRepo, userServ)
+	taskH := asynqWorker.NewTaskHandler(
+		txManager,
+		redisRepo,
+		reportRepo,
+		notificationRepo,
+		followRepo,
+		userRepo,
+		outboxRepo,
+		*notificationServ,
+	)
 
 	authH := authHandler.NewAuthHandler(authServ)
 	userH := userHandler.NewUserHandler(userServ)
@@ -95,5 +107,6 @@ func NewDependencies(
 		SocialHandler:       socialH,
 		ReportHandler:       reportH,
 		NotificationHandler: notificationH,
+		TaskHandler:         taskH,
 	}
 }
