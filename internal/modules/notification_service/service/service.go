@@ -9,7 +9,7 @@ import (
 	notificationRepo "pingspot/internal/modules/notification_service/repository"
 	"pingspot/internal/util"
 	"time"
-
+	outboxRepository "pingspot/internal/infrastructure/outbox/repository"
 	"go.uber.org/zap"
 	"gorm.io/gorm"
 )
@@ -18,13 +18,17 @@ type NotificationService struct {
 	notificationRepo notificationRepo.NotificationRepository
 	userReader         UserReader
 	txManager        database.TransactionManager
+	outboxRepo   outboxRepository.OutboxRepository
+	socialReader SocialReader
 }
 
-func NewNotificationService(txManager database.TransactionManager, notificationRepo notificationRepo.NotificationRepository, userReader UserReader) *NotificationService {
+func NewNotificationService(txManager database.TransactionManager, notificationRepo notificationRepo.NotificationRepository, userReader UserReader, outboxRepo outboxRepository.OutboxRepository, socialReader SocialReader) *NotificationService {
 	return &NotificationService{
 		txManager:        txManager,
 		notificationRepo: notificationRepo,
 		userReader:         userReader,
+		outboxRepo:   outboxRepo,
+		socialReader: socialReader,
 	}
 }
 

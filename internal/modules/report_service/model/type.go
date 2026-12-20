@@ -25,6 +25,7 @@ const (
 	ON_PROGRESS          ReportStatus = "ON_PROGRESS"
 	WAITING              ReportStatus = "WAITING"
 	EXPIRED              ReportStatus = "EXPIRED"
+	POTENTIALLY_RESOLVED ReportStatus = "POTENTIALLY_RESOLVED"
 
 	System LastUpdatedBy = "SYSTEM"
 	Owner  LastUpdatedBy = "OWNER"

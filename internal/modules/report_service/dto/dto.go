@@ -185,3 +185,13 @@ type ReportsSearch struct {
 	CreatedAt         int64  `json:"reportCreatedAt"`
 	UpdatedAt         int64  `json:"reportUpdatedAt"`
 }
+
+type ReportMaintenance struct {
+	ID                    uint   `json:"id"`
+	ReportTitle           string `json:"reportTitle"`
+	UserID                uint   `json:"userID"`
+	PotentiallyResolvedAt *int64 `json:"potentiallyResolvedAt,omitempty"`
+	LastUpdatedProgressAt *int64 `json:"lastUpdatedProgressAt,omitempty"`
+	LastUpdatedBy         string `json:"lastUpdatedBy,omitempty"`
+	DeletedAt             *int64 `json:"deletedAt,omitempty"`
+}

@@ -4,24 +4,16 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"pingspot/internal/infrastructure/database"
-	outboxRepository "pingspot/internal/infrastructure/outbox/repository"
-	outbox "pingspot/internal/infrastructure/outbox/service"
 	redisRepo "pingspot/internal/infrastructure/redis"
 	"pingspot/internal/logger"
 	notificationDTO "pingspot/internal/modules/notification_service/dto"
-	notificationRepo "pingspot/internal/modules/notification_service/repository"
 	notification_service "pingspot/internal/modules/notification_service/service"
-	reportRepo "pingspot/internal/modules/report_service/repository"
-	socialRepo "pingspot/internal/modules/social_service/repository"
-	userRepo "pingspot/internal/modules/user_service/repository"
 	"pingspot/internal/task"
 	"pingspot/internal/util"
 	"time"
 
 	"github.com/hibiken/asynq"
 	"go.uber.org/zap"
-	"gorm.io/gorm"
 )
 
 type emailNotificationRecipient struct {
@@ -31,25 +23,19 @@ type emailNotificationRecipient struct {
 }
 
 type TaskHandler struct {
-	txManager           database.TransactionManager
-	reportRepo          reportRepo.ReportRepository
-	notificationRepo    notificationRepo.NotificationRepository
-	socialRepo          socialRepo.FollowRepository
-	userRepo            userRepo.UserRepository
+	socialService       SocialService
+	userService         UserService
+	reportService       ReportService
 	cacheRepo           redisRepo.CacheRepository
-	outboxRepo          outboxRepository.OutboxRepository
 	notificationService notification_service.NotificationService
 }
 
-func NewTaskHandler(txManager database.TransactionManager, cacheRepo redisRepo.CacheRepository, reportRepo reportRepo.ReportRepository, notificationRepo notificationRepo.NotificationRepository, socialRepo socialRepo.FollowRepository, userRepo userRepo.UserRepository, outboxRepo outboxRepository.OutboxRepository, notificationService notification_service.NotificationService) *TaskHandler {
+func NewTaskHandler(cacheRepo redisRepo.CacheRepository, reportService ReportService, socialService SocialService, userService UserService, notificationService notification_service.NotificationService) *TaskHandler {
 	return &TaskHandler{
-		txManager:           txManager,
-		reportRepo:          reportRepo,
-		notificationRepo:    notificationRepo,
-		socialRepo:          socialRepo,
-		userRepo:            userRepo,
+		socialService:       socialService,
+		userService:         userService,
+		reportService:       reportService,
 		cacheRepo:           cacheRepo,
-		outboxRepo:          outboxRepo,
 		notificationService: notificationService,
 	}
 }
@@ -365,54 +351,7 @@ func (h *TaskHandler) AutoResolveReportHandler(ctx context.Context, t *asynq.Tas
 		return err
 	}
 
-	err := h.txManager.Transaction(ctx, func(tx *gorm.DB) error {
-		txReportRepo := h.reportRepo.WithTX(tx)
-		txSocialRepo := h.socialRepo.WithTX(tx)
-		txOutboxRepo := h.outboxRepo.WithTX(tx)
-
-		report, err := txReportRepo.GetByID(ctx, payload.ReportID)
-		if err != nil {
-			return fmt.Errorf("report not found: %w", err)
-		}
-
-		if report.ReportStatus == "POTENTIALLY_RESOLVED" {
-			if report.PotentiallyResolvedAt == nil {
-				return fmt.Errorf("report %d has POTENTIALLY_RESOLVED status but PotentiallyResolvedAt is nil", report.ID)
-			}
-
-			lastUpdate := time.Unix(*report.PotentiallyResolvedAt, 0)
-			if time.Since(lastUpdate) >= 20*time.Minute {
-				report.ReportStatus = "RESOLVED"
-				report.LastUpdatedProgressAt = util.Int64PtrOrNil(time.Now().Unix())
-				report.LastUpdatedBy = "SYSTEM"
-				if _, err := txReportRepo.Update(ctx, report); err != nil {
-					return fmt.Errorf("failed to update report: %w", err)
-				}
-				reportID := fmt.Sprintf("%d", report.ID)
-				if err := outbox.CreateReportFollowerNotificationEvents(
-					ctx,
-					txOutboxRepo,
-					txSocialRepo,
-					report.UserID,
-					0,
-					task.NotificationReportResolved,
-					task.CreateNotificationPayload{
-						Title:       "Report resolved",
-						Description: fmt.Sprintf("The report %q has been resolved.", report.ReportTitle),
-						EntityID:    &reportID,
-						EntityType:  task.NotificationEntityTypeReport,
-						Category:    task.NotificationCategoryReport,
-						Type:        task.NotificationTypeInfo,
-					},
-				); err != nil {
-					return fmt.Errorf("create report resolution notification events: %w", err)
-				}
-				logger.Info("Auto resolve report handler success for", zap.Int("report_id", int(report.ID)))
-			}
-		}
-		return nil
-	})
-	return err
+	return h.reportService.AutoResolveReport(ctx, payload.ReportID)
 }
 
 func (h *TaskHandler) CreateNotificationHandler(
@@ -444,7 +383,7 @@ func (h *TaskHandler) SendFollowerReportNotificationHandler(ctx context.Context,
 		return fmt.Errorf("failed to unmarshal payload: %w", err)
 	}
 
-	followers, err := h.socialRepo.GetFollowersByUserID(ctx, payload.UserID)
+	followers, err := h.socialService.GetFollowersIDsByUserID(ctx, payload.UserID)
 	if err != nil {
 		return fmt.Errorf("failed to get followers: %w", err)
 	}
@@ -453,7 +392,7 @@ func (h *TaskHandler) SendFollowerReportNotificationHandler(ctx context.Context,
 		logger.Info("No followers found for user", zap.Int("user_id", int(payload.UserID)))
 		return nil
 	}
-	followerUsers, err := h.userRepo.GetByIDs(ctx, followers)
+	followerUsers, err := h.userService.GetUsersByIDs(ctx, followers)
 	if err != nil {
 		return fmt.Errorf("failed to get follower users: %w", err)
 	}
@@ -505,7 +444,7 @@ func (h *TaskHandler) SendFollowerReportNotificationHandler(ctx context.Context,
 
 	reportLink := fmt.Sprintf("%s/main/reports/%d", util.ClientURL(), payload.Report.ID)
 
-	creator, err := h.userRepo.GetByID(ctx, payload.UserID)
+	creator, err := h.userService.GetUserByID(ctx, payload.UserID)
 	if err != nil {
 		return fmt.Errorf("failed to get report creator: %w", err)
 	}
@@ -530,7 +469,7 @@ func (h *TaskHandler) SendReportCommentNotificationHandler(ctx context.Context, 
 		return fmt.Errorf("failed to unmarshal payload: %w", err)
 	}
 
-	owner, err := h.userRepo.GetByID(ctx, payload.Report.UserID)
+	owner, err := h.userService.GetUserByID(ctx, payload.Report.UserID)
 	if err != nil {
 		return fmt.Errorf("failed to get report owner: %w", err)
 	}

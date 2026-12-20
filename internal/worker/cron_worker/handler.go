@@ -3,37 +3,23 @@ package cron_worker
 import (
 	"context"
 	"fmt"
-	"pingspot/internal/infrastructure/database"
-	outboxRepository "pingspot/internal/infrastructure/outbox/repository"
-	outbox "pingspot/internal/infrastructure/outbox/service"
 	"pingspot/internal/logger"
-	"pingspot/internal/modules/report_service/repository"
-	socialRepository "pingspot/internal/modules/social_service/repository"
-	userRepository "pingspot/internal/modules/user_service/repository"
 	"pingspot/internal/task"
 	"pingspot/internal/util"
 	"time"
-
-	"gorm.io/gorm"
 )
 
 type CronHandler struct {
-	txManager    database.TransactionManager
-	reportRepo   repository.ReportRepository
-	userRepo     userRepository.UserRepository
-	tasksService task.TaskService
-	followRepo   socialRepository.FollowRepository
-	outboxRepo   outboxRepository.OutboxRepository
+	reportService ReportService
+	userService   UserService
+	tasksService  task.TaskService
 }
 
-func NewCronHandler(txManager database.TransactionManager, reportRepo repository.ReportRepository, userRepo userRepository.UserRepository, tasksService task.TaskService, followRepo socialRepository.FollowRepository, outboxRepo outboxRepository.OutboxRepository) *CronHandler {
+func NewCronHandler(reportService ReportService, userService UserService, tasksService task.TaskService) *CronHandler {
 	return &CronHandler{
-		txManager:    txManager,
-		reportRepo:   reportRepo,
-		userRepo:     userRepo,
-		tasksService: tasksService,
-		followRepo:   followRepo,
-		outboxRepo:   outboxRepo,
+		reportService: reportService,
+		userService:   userService,
+		tasksService:  tasksService,
 	}
 }
 
@@ -160,7 +146,7 @@ func getAutoResolveRemainingDayEmailTemplate() string {
 func (h *CronHandler) checkPotentiallyResolvedReport() error {
 	logger.Info("Executing CheckPotentiallyResolvedReport cron job")
 	ctx := context.Background()
-	reports, err := h.reportRepo.GetByReportStatus(ctx, "POTENTIALLY_RESOLVED")
+	reports, err := h.reportService.GetReportsByStatus(ctx, "POTENTIALLY_RESOLVED")
 	if err != nil {
 		return fmt.Errorf("failed to get potentially resolved reports: %w", err)
 	}
@@ -171,7 +157,7 @@ func (h *CronHandler) checkPotentiallyResolvedReport() error {
 			continue
 		}
 
-		reportOwner, err := h.userRepo.GetAuthUserByID(ctx, report.UserID)
+		reportOwner, err := h.userService.GetAuthUserByID(ctx, report.UserID)
 		if err != nil {
 			logger.Error(fmt.Sprintf("failed to retrieve report owner for report ID %d: %v", report.ID, err))
 			continue
@@ -191,7 +177,7 @@ func (h *CronHandler) expireOldReports() error {
 	logger.Info("Executing ExpireOldReports cron job")
 	ctx := context.Background()
 
-	reports, err := h.reportRepo.GetByReportStatus(ctx, "WAITING", "ON_PROGRESS")
+	reports, err := h.reportService.GetReportsByStatus(ctx, "WAITING", "ON_PROGRESS")
 	if err != nil {
 		return fmt.Errorf("failed to get reports for expiration check: %w", err)
 	}
@@ -202,45 +188,14 @@ func (h *CronHandler) expireOldReports() error {
 	for _, report := range *reports {
 		if report.LastUpdatedProgressAt != nil && report.LastUpdatedBy != "" {
 			if *report.LastUpdatedProgressAt <= threshold && report.LastUpdatedBy == "SYSTEM" {
-				report.ReportStatus = "EXPIRED"
-				report.LastUpdatedBy = "SYSTEM"
-				report.UpdatedAt = time.Now().Unix()
-
-				err := h.txManager.Transaction(ctx, func(tx *gorm.DB) error {
-					txReportRepo := h.reportRepo.WithTX(tx)
-					txFollowRepo := h.followRepo.WithTX(tx)
-					txOutboxRepo := h.outboxRepo.WithTX(tx)
-
-					if _, err := txReportRepo.Update(ctx, &report); err != nil {
-						return err
-					}
-					reportID := fmt.Sprintf("%d", report.ID)
-					if err := outbox.CreateReportFollowerNotificationEvents(
-						ctx,
-						txOutboxRepo,
-						txFollowRepo,
-						report.UserID,
-						0,
-						task.NotificationReportStatusChanged,
-						task.CreateNotificationPayload{
-							Title:       "Report status changed",
-							Description: fmt.Sprintf("The report %q has expired.", report.ReportTitle),
-							EntityID:    &reportID,
-							EntityType:  task.NotificationEntityTypeReport,
-							Category:    task.NotificationCategoryReport,
-							Type:        task.NotificationTypeInfo,
-						},
-					); err != nil {
-						return fmt.Errorf("create report expiration notification events: %w", err)
-					}
-					return nil
-				})
+				expired, err := h.reportService.ExpireReportIfInactive(ctx, report.ID, threshold)
 				if err != nil {
 					logger.Error(fmt.Sprintf("Failed to expire report ID %d: %v", report.ID, err))
 					continue
 				}
-
-				logger.Info(fmt.Sprintf("Report ID %d has been marked as EXPIRED", report.ID))
+				if expired {
+					logger.Info(fmt.Sprintf("Report ID %d has been marked as EXPIRED", report.ID))
+				}
 			}
 		}
 	}
@@ -251,29 +206,24 @@ func (h *CronHandler) hardDeleteOldReports() error {
 	logger.Info("Executing HardDeleteOldReports cron job")
 	ctx := context.Background()
 
-	deletedReports, err := h.reportRepo.GetByIsDeleted(ctx, true)
+	deletedReports, err := h.reportService.GetSoftDeletedReports(ctx)
 	if err != nil {
 		return fmt.Errorf("failed to get soft-deleted reports: %w", err)
 	}
 
 	now := time.Now().Unix()
-	threshold := util.Int64PtrOrNil(now - (30 * 24 * 60 * 60))
+	threshold := now - (30 * 24 * 60 * 60)
 
 	for _, deletedReport := range deletedReports {
-		if deletedReport.DeletedAt != nil && threshold != nil && *deletedReport.DeletedAt <= *threshold {
-			err := h.txManager.Transaction(ctx, func(tx *gorm.DB) error {
-				txReportRepo := h.reportRepo.WithTX(tx)
-
-				if _, err := txReportRepo.Delete(ctx, deletedReport); err != nil {
-					return err
-				}
-				return nil
-			})
+		if deletedReport.DeletedAt != nil && *deletedReport.DeletedAt <= threshold {
+			deleted, err := h.reportService.HardDeleteReportIfOlderThan(ctx, deletedReport.ID, threshold)
 			if err != nil {
 				logger.Error(fmt.Sprintf("Failed to hard delete report ID %d: %v", deletedReport.ID, err))
 				continue
 			}
-			logger.Info(fmt.Sprintf("Report ID %d has been hard deleted", deletedReport.ID))
+			if deleted {
+				logger.Info(fmt.Sprintf("Report ID %d has been hard deleted", deletedReport.ID))
+			}
 		}
 	}
 	return nil

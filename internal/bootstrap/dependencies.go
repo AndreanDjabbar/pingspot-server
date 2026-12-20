@@ -68,14 +68,15 @@ func NewDependencies(
 	redisRepo := redisInfra.NewCacheRepository(redisClient)
 
 	taskServ := taskService.NewTaskService(asynqClient)
-	cronH := cronWorker.NewCronHandler(txManager, reportRepo, userRepo, taskServ, followRepo, outboxRepo)
 	userServ := userService.NewUserService(txManager, userRepo, userProfileRepo, userSessionRepo)
 	authServ := authService.NewAuthService(userServ, userServ, redisRepo)
 	socialServ := socialService.NewSocialService(txManager, followRepo, userServ, outboxRepo)
+	notificationServ := notificationService.NewNotificationService(txManager, notificationRepo, userServ, outboxRepo, socialServ)
 	reportServ := reportService.NewreportService(
 		txManager,
 		reportRepo,
-		reportLocationRepo, reportReactionRepo,
+		reportLocationRepo, 
+		reportReactionRepo,
 		reportImageRepo,
 		userServ,
 		reportProgressRepo,
@@ -83,19 +84,7 @@ func NewDependencies(
 		taskServ,
 		reportCommentRepo,
 		reportSavedRepo,
-		followRepo,
-		outboxRepo,
-	)
-	notificationServ := notificationService.NewNotificationService(txManager, notificationRepo, userServ)
-	taskH := asynqWorker.NewTaskHandler(
-		txManager,
-		redisRepo,
-		reportRepo,
-		notificationRepo,
-		followRepo,
-		userRepo,
-		outboxRepo,
-		*notificationServ,
+		notificationServ,
 	)
 
 	authH := authHandler.NewAuthHandler(authServ)
@@ -103,6 +92,14 @@ func NewDependencies(
 	socialH := socialHandler.NewSocialHandler(socialServ)
 	reportH := reportHandler.NewReportHandler(reportServ)
 	notificationH := notificationHandler.NewNotificationHandler(notificationServ)
+	taskH := asynqWorker.NewTaskHandler(
+		redisRepo,
+		reportServ,
+		socialServ,
+		userServ,
+		*notificationServ,
+	)
+	cronH := cronWorker.NewCronHandler(reportServ, userServ, taskServ)
 
 	return &Dependencies{
 		AuthHandler:         authH,

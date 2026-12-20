@@ -5,13 +5,10 @@ import (
 	"errors"
 	"fmt"
 	"pingspot/internal/infrastructure/database"
-	outboxRepository "pingspot/internal/infrastructure/outbox/repository"
-	outbox "pingspot/internal/infrastructure/outbox/service"
 	"pingspot/internal/logger"
 	"pingspot/internal/modules/report_service/dto"
 	reportModel "pingspot/internal/modules/report_service/model"
 	reportRepository "pingspot/internal/modules/report_service/repository"
-	socialRepository "pingspot/internal/modules/social_service/repository"
 	"pingspot/internal/task"
 	"pingspot/internal/util"
 	"regexp"
@@ -389,19 +386,18 @@ func convertRepliesToDTO(comments []*reportModel.ReportComment, users map[uint]*
 }
 
 type ReportService struct {
-	txManager          database.TransactionManager
-	reportRepo         reportRepository.ReportRepository
-	reportLocationRepo reportRepository.ReportLocationRepository
-	reportImageRepo    reportRepository.ReportImageRepository
-	reportReactionRepo reportRepository.ReportReactionRepository
-	reportVoteRepo     reportRepository.ReportVoteRepository
-	reportProgressRepo reportRepository.ReportProgressRepository
-	tasksService       task.TaskService
-	userReader         UserReader
-	reportCommentRepo  reportRepository.ReportCommentRepository
-	reportSavedRepo    reportRepository.ReportSavedRepository
-	followRepo         socialRepository.FollowRepository
-	outboxRepo         outboxRepository.OutboxRepository
+	txManager           database.TransactionManager
+	reportRepo          reportRepository.ReportRepository
+	reportLocationRepo  reportRepository.ReportLocationRepository
+	reportImageRepo     reportRepository.ReportImageRepository
+	reportReactionRepo  reportRepository.ReportReactionRepository
+	reportVoteRepo      reportRepository.ReportVoteRepository
+	reportProgressRepo  reportRepository.ReportProgressRepository
+	tasksService        task.TaskService
+	userReader          UserReader
+	reportCommentRepo   reportRepository.ReportCommentRepository
+	reportSavedRepo     reportRepository.ReportSavedRepository
+	notificationCreator NotificationCreator
 }
 
 func NewreportService(
@@ -416,23 +412,21 @@ func NewreportService(
 	tasksService task.TaskService,
 	reportCommentRepo reportRepository.ReportCommentRepository,
 	reportSavedRepo reportRepository.ReportSavedRepository,
-	followRepo socialRepository.FollowRepository,
-	outboxRepo outboxRepository.OutboxRepository,
+	notificationCreator NotificationCreator,
 ) *ReportService {
 	return &ReportService{
-		txManager:          txManager,
-		reportRepo:         reportRepo,
-		reportLocationRepo: locationRepo,
-		reportImageRepo:    imageRepo,
-		userReader:         userReader,
-		reportReactionRepo: reportReaction,
-		reportProgressRepo: reportProgressRepo,
-		reportVoteRepo:     reportVoteRepo,
-		tasksService:       tasksService,
-		reportCommentRepo:  reportCommentRepo,
-		reportSavedRepo:    reportSavedRepo,
-		followRepo:         followRepo,
-		outboxRepo:         outboxRepo,
+		txManager:           txManager,
+		reportRepo:          reportRepo,
+		reportLocationRepo:  locationRepo,
+		reportImageRepo:     imageRepo,
+		userReader:          userReader,
+		reportReactionRepo:  reportReaction,
+		reportProgressRepo:  reportProgressRepo,
+		reportVoteRepo:      reportVoteRepo,
+		tasksService:        tasksService,
+		reportCommentRepo:   reportCommentRepo,
+		reportSavedRepo:     reportSavedRepo,
+		notificationCreator: notificationCreator,
 	}
 }
 
@@ -446,10 +440,9 @@ func (s *ReportService) enqueueReportFollowerNotification(
 	description string,
 ) error {
 	reportID := strconv.FormatUint(uint64(report.ID), 10)
-	return outbox.CreateReportFollowerNotificationEvents(
+	return s.notificationCreator.NotifyReportFollowers(
 		ctx,
-		s.outboxRepo.WithTX(tx),
-		s.followRepo.WithTX(tx),
+		tx,
 		report.UserID,
 		actorID,
 		eventType,
@@ -462,6 +455,158 @@ func (s *ReportService) enqueueReportFollowerNotification(
 			Type:        task.NotificationTypeInfo,
 		},
 	)
+}
+
+func (s *ReportService) AutoResolveReport(ctx context.Context, reportID uint) error {
+	return s.txManager.Transaction(ctx, func(tx *gorm.DB) error {
+		txReportRepo := s.reportRepo.WithTX(tx)
+
+		report, err := txReportRepo.GetByID(ctx, reportID)
+		if err != nil {
+			return fmt.Errorf("report not found: %w", err)
+		}
+
+		if report.ReportStatus != reportModel.POTENTIALLY_RESOLVED {
+			return nil
+		}
+		if report.PotentiallyResolvedAt == nil {
+			return fmt.Errorf("report %d has POTENTIALLY_RESOLVED status but PotentiallyResolvedAt is nil", report.ID)
+		}
+
+		lastUpdate := time.Unix(*report.PotentiallyResolvedAt, 0)
+		if time.Since(lastUpdate) < 20*time.Minute {
+			return nil
+		}
+
+		report.ReportStatus = reportModel.RESOLVED
+		report.LastUpdatedProgressAt = util.Int64PtrOrNil(time.Now().Unix())
+		report.LastUpdatedBy = reportModel.System
+		if _, err := txReportRepo.Update(ctx, report); err != nil {
+			return fmt.Errorf("failed to update report: %w", err)
+		}
+
+		if err := s.notificationCreator.NotifyReportResolved(ctx, tx, report.ID, report.UserID, report.ReportTitle); err != nil {
+			return fmt.Errorf("create report resolution notification events: %w", err)
+		}
+
+		logger.Info("Auto resolve report handler success for", zap.Int("report_id", int(report.ID)))
+		return nil
+	})
+}
+
+func (s *ReportService) GetReportsByStatus(ctx context.Context, status ...string) (*[]dto.ReportMaintenance, error) {
+	reports, err := s.reportRepo.GetByReportStatus(ctx, status...)
+	if err != nil {
+		return nil, err
+	}
+
+	maintenanceReports := make([]dto.ReportMaintenance, len(*reports))
+	for i, report := range *reports {
+		maintenanceReports[i] = dto.ReportMaintenance{
+			ID:                    report.ID,
+			ReportTitle:           report.ReportTitle,
+			UserID:                report.UserID,
+			PotentiallyResolvedAt: report.PotentiallyResolvedAt,
+			LastUpdatedProgressAt: report.LastUpdatedProgressAt,
+			LastUpdatedBy:         string(report.LastUpdatedBy),
+			DeletedAt:             report.DeletedAt,
+		}
+	}
+	return &maintenanceReports, nil
+}
+
+func (s *ReportService) GetSoftDeletedReports(ctx context.Context) ([]dto.ReportMaintenance, error) {
+	reports, err := s.reportRepo.GetByIsDeleted(ctx, true)
+	if err != nil {
+		return nil, err
+	}
+
+	maintenanceReports := make([]dto.ReportMaintenance, len(reports))
+	for i, report := range reports {
+		maintenanceReports[i] = dto.ReportMaintenance{
+			ID:                    report.ID,
+			ReportTitle:           report.ReportTitle,
+			UserID:                report.UserID,
+			PotentiallyResolvedAt: report.PotentiallyResolvedAt,
+			LastUpdatedProgressAt: report.LastUpdatedProgressAt,
+			LastUpdatedBy:         string(report.LastUpdatedBy),
+			DeletedAt:             report.DeletedAt,
+		}
+	}
+	return maintenanceReports, nil
+}
+
+func (s *ReportService) ExpireReportIfInactive(
+	ctx context.Context,
+	reportID uint,
+	lastUpdatedBefore int64,
+) (bool, error) {
+	expired := false
+	err := s.txManager.Transaction(ctx, func(tx *gorm.DB) error {
+		txReportRepo := s.reportRepo.WithTX(tx)
+		report, err := txReportRepo.GetByID(ctx, reportID)
+		if err != nil {
+			return fmt.Errorf("report not found: %w", err)
+		}
+
+		if (report.ReportStatus != reportModel.WAITING && report.ReportStatus != reportModel.ON_PROGRESS) ||
+			report.LastUpdatedProgressAt == nil ||
+			*report.LastUpdatedProgressAt > lastUpdatedBefore ||
+			report.LastUpdatedBy != reportModel.System {
+			return nil
+		}
+
+		report.ReportStatus = reportModel.EXPIRED
+		report.LastUpdatedBy = reportModel.System
+		report.UpdatedAt = time.Now().Unix()
+
+		if _, err := txReportRepo.Update(ctx, report); err != nil {
+			return err
+		}
+		if err := s.enqueueReportFollowerNotification(
+			ctx,
+			tx,
+			*report,
+			0,
+			task.NotificationReportStatusChanged,
+			"Report status changed",
+			fmt.Sprintf("The report %q has expired.", report.ReportTitle),
+		); err != nil {
+			return fmt.Errorf("create report expiration notification events: %w", err)
+		}
+
+		expired = true
+		return nil
+	})
+	return expired, err
+}
+
+func (s *ReportService) HardDeleteReportIfOlderThan(
+	ctx context.Context,
+	reportID uint,
+	deletedBefore int64,
+) (bool, error) {
+	deleted := false
+	err := s.txManager.Transaction(ctx, func(tx *gorm.DB) error {
+		txReportRepo := s.reportRepo.WithTX(tx)
+		report, err := txReportRepo.GetByID(ctx, reportID)
+		if err != nil {
+			return fmt.Errorf("report not found: %w", err)
+		}
+
+		if report.IsDeleted == nil || !*report.IsDeleted ||
+			report.DeletedAt == nil ||
+			*report.DeletedAt > deletedBefore {
+			return nil
+		}
+
+		if _, err := txReportRepo.Delete(ctx, report); err != nil {
+			return err
+		}
+		deleted = true
+		return nil
+	})
+	return deleted, err
 }
 
 func (s *ReportService) CreateReport(ctx context.Context, userID uint, req dto.CreateReportRequest) (*dto.CreateReportResponse, error) {
@@ -1532,11 +1677,10 @@ func (s *ReportService) CreateReportComment(ctx context.Context, userID, reportI
 
 	entityID := fmt.Sprintf("%d:%s", reportID, newCommentID)
 	err = s.txManager.Transaction(ctx, func(tx *gorm.DB) error {
-		txOutboxRepo := s.outboxRepo.WithTX(tx)
 		if notifyReportOwner && replyUserID != report.UserID {
-			if err := outbox.CreateNotificationEvents(
+			if err := s.notificationCreator.NotifyUsers(
 				ctx,
-				txOutboxRepo,
+				tx,
 				task.NotificationCommentCreated,
 				[]uint{report.UserID},
 				task.CreateNotificationPayload{
@@ -1552,9 +1696,9 @@ func (s *ReportService) CreateReportComment(ctx context.Context, userID, reportI
 			}
 		}
 		if replyUserID != 0 {
-			if err := outbox.CreateNotificationEvents(
+			if err := s.notificationCreator.NotifyUsers(
 				ctx,
-				txOutboxRepo,
+				tx,
 				task.NotificationCommentReplied,
 				[]uint{replyUserID},
 				task.CreateNotificationPayload{
