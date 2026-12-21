@@ -7,7 +7,6 @@ import (
 	redisRepo "pingspot/internal/infrastructure/redis"
 	"pingspot/internal/logger"
 	notificationDTO "pingspot/internal/modules/notification_service/dto"
-	notification_service "pingspot/internal/modules/notification_service/service"
 	"pingspot/internal/task"
 	"pingspot/internal/util"
 	"time"
@@ -27,10 +26,10 @@ type TaskHandler struct {
 	userService         UserService
 	reportService       ReportService
 	cacheRepo           redisRepo.CacheRepository
-	notificationService notification_service.NotificationService
+	notificationService NotificationService
 }
 
-func NewTaskHandler(cacheRepo redisRepo.CacheRepository, reportService ReportService, socialService SocialService, userService UserService, notificationService notification_service.NotificationService) *TaskHandler {
+func NewTaskHandler(cacheRepo redisRepo.CacheRepository, reportService ReportService, socialService SocialService, userService UserService, notificationService NotificationService) *TaskHandler {
 	return &TaskHandler{
 		socialService:       socialService,
 		userService:         userService,

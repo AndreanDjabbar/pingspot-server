@@ -97,7 +97,7 @@ func NewDependencies(
 		reportServ,
 		socialServ,
 		userServ,
-		*notificationServ,
+		notificationServ,
 	)
 	cronH := cronWorker.NewCronHandler(reportServ, userServ, taskServ)
 

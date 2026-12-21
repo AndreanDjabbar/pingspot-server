@@ -2,6 +2,7 @@ package asynq_worker
 
 import (
 	"context"
+	notificationDTO "pingspot/internal/modules/notification_service/dto"
 	userDTO "pingspot/internal/modules/user_service/dto"
 )
 
@@ -16,4 +17,8 @@ type ReportService interface {
 
 type SocialService interface {
 	GetFollowersIDsByUserID(ctx context.Context, userID uint) ([]uint, error)
+}
+
+type NotificationService interface {
+	CreateNotification(ctx context.Context, input notificationDTO.CreateNotification) error
 }
