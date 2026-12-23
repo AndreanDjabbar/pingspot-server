@@ -138,7 +138,7 @@ func main() {
 		}
 	}()
 
-	server := server.New()
+	server := server.New(*dependencies)
 
 	port, _ := strconv.Atoi(util.Port())
 	host := util.Host()

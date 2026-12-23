@@ -1,24 +1,20 @@
 package server
 
 import (
-	"fmt"
 	"pingspot/internal/bootstrap"
-	"pingspot/internal/infrastructure/database"
-	"pingspot/internal/infrastructure/redis"
 	"pingspot/internal/logger"
 	"pingspot/internal/middleware"
 	"pingspot/internal/util"
 
 	"github.com/gofiber/fiber/v2"
 	"github.com/gofiber/fiber/v2/middleware/cors"
-	"github.com/hibiken/asynq"
 )
 
 type FiberServer struct {
 	*fiber.App
 }
 
-func New() *FiberServer {
+func New(dependencies bootstrap.Dependencies) *FiberServer {
 	app := fiber.New(fiber.Config{
 		ServerHeader: "Pingspot Server",
 		AppName:      "Pingspot API Server",
@@ -41,21 +37,7 @@ func New() *FiberServer {
 	app.Use(middleware.LoggingMiddleware())
 	app.Use(middleware.GlobalRateLimiterMiddleware())
 
-	postgreDB := database.GetPostgresDB()
-	redisClient := redis.GetRedis()
-	mongoDB := database.GetMongoDB()
-	transactionManager := database.NewTransactionManager(postgreDB)
-	redisAddress := fmt.Sprintf("%s:%s", util.RedisHost(), util.RedisPort())
-	client := asynq.NewClient(asynq.RedisClientOpt{Addr: redisAddress})
-
-	dependencies := bootstrap.NewDependencies(
-		postgreDB,
-		&redisClient,
-		transactionManager,
-		mongoDB,
-		client,
-	)
-	bootstrap.NewRoutes(app, dependencies)
+	bootstrap.NewRoutes(app, &dependencies)
 
 	return &FiberServer{
 		App: app,
