@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	redisRepo "pingspot/internal/infrastructure/redis"
 	"pingspot/internal/logger"
 	notificationDTO "pingspot/internal/modules/notification_service/dto"
 	"pingspot/internal/task"
@@ -25,16 +24,16 @@ type TaskHandler struct {
 	socialService       SocialService
 	userService         UserService
 	reportService       ReportService
-	cacheRepo           redisRepo.CacheRepository
+	cacheStore           CacheStore
 	notificationService NotificationService
 }
 
-func NewTaskHandler(cacheRepo redisRepo.CacheRepository, reportService ReportService, socialService SocialService, userService UserService, notificationService NotificationService) *TaskHandler {
+func NewTaskHandler(cacheStore CacheStore, reportService ReportService, socialService SocialService, userService UserService, notificationService NotificationService) *TaskHandler {
 	return &TaskHandler{
 		socialService:       socialService,
 		userService:         userService,
 		reportService:       reportService,
-		cacheRepo:           cacheRepo,
+		cacheStore:           cacheStore,
 		notificationService: notificationService,
 	}
 }
@@ -420,7 +419,7 @@ func (h *TaskHandler) SendFollowerReportNotificationHandler(ctx context.Context,
 		return nil
 	}
 
-	allowedFollowerIDs, err := h.cacheRepo.FilterByCooldown(
+	allowedFollowerIDs, err := h.cacheStore.FilterByCooldown(
 		ctx,
 		"email:follower_new_report",
 		activeFollowerIDs,
@@ -480,7 +479,7 @@ func (h *TaskHandler) SendReportCommentNotificationHandler(ctx context.Context, 
 
 	const cooldownDuration = 4 * time.Hour
 
-	allowedIDs, err := h.cacheRepo.FilterByCooldown(
+	allowedIDs, err := h.cacheStore.FilterByCooldown(
 		ctx,
 		"email:report_comment",
 		[]string{fmt.Sprintf("%d", payload.Report.UserID)},

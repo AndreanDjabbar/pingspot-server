@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	redisRepo "pingspot/internal/infrastructure/redis"
 	"pingspot/internal/logger"
 	"pingspot/internal/modules/auth_service/dto"
 	userDTO "pingspot/internal/modules/user_service/dto"
@@ -322,18 +321,18 @@ func getRefreshTokenDuration() time.Duration {
 type AuthService struct {
 	userReader  UserReader
 	userCreator UserCreator
-	redisRepo   redisRepo.CacheRepository
+	cacheStore  CacheStore
 }
 
 func NewAuthService(
 	userReader UserReader,
 	userCreator UserCreator,
-	redisRepo redisRepo.CacheRepository,
+	cacheStore CacheStore,
 ) *AuthService {
 	return &AuthService{
 		userReader:  userReader,
 		userCreator: userCreator,
-		redisRepo:   redisRepo,
+		cacheStore:  cacheStore,
 	}
 }
 
@@ -446,7 +445,7 @@ func (s *AuthService) Login(ctx context.Context, req dto.LoginRequest) (*userDTO
 			return nil, "", "", util.New(500, "VERIFICATION_CODE_SAVE_FAILED", "Failed to save verification code", err.Error(), nil)
 		}
 		redisKey := fmt.Sprintf("link:%d", user.ID)
-		err = s.redisRepo.Set(context.Background(), redisKey, linkJSON, 5*time.Minute)
+		err = s.cacheStore.Set(context.Background(), redisKey, linkJSON, 5*time.Minute)
 		if err != nil {
 			logger.Error("Failed to save verification link to Redis",
 				zap.String("request_id", requestID),
@@ -481,7 +480,7 @@ func (s *AuthService) Login(ctx context.Context, req dto.LoginRequest) (*userDTO
 	}
 
 	refreshKey := fmt.Sprintf("refresh_token:%s", refreshTokenID)
-	err = s.redisRepo.Set(context.Background(), refreshKey, hashedRefreshToken, getRefreshTokenDuration())
+	err = s.cacheStore.Set(context.Background(), refreshKey, hashedRefreshToken, getRefreshTokenDuration())
 	if err != nil {
 		logger.Error("Failed to save refresh token to Redis",
 			zap.String("request_id", requestID),
@@ -491,7 +490,7 @@ func (s *AuthService) Login(ctx context.Context, req dto.LoginRequest) (*userDTO
 	}
 
 	userSessionKey := fmt.Sprintf("user_session:%d", user.ID)
-	err = s.redisRepo.SAdd(context.Background(), userSessionKey, userSession.ID)
+	err = s.cacheStore.SAdd(context.Background(), userSessionKey, userSession.ID)
 	if err != nil {
 		logger.Error("Failed to save user session ID to Redis set",
 			zap.String("request_id", requestID),
@@ -501,7 +500,7 @@ func (s *AuthService) Login(ctx context.Context, req dto.LoginRequest) (*userDTO
 	}
 
 	sessionKey := fmt.Sprintf("session:%d", userSession.ID)
-	err = s.redisRepo.Set(context.Background(), sessionKey, user.ID, getRefreshTokenDuration())
+	err = s.cacheStore.Set(context.Background(), sessionKey, user.ID, getRefreshTokenDuration())
 	if err != nil {
 		logger.Error("Failed to save session data to Redis",
 			zap.String("request_id", requestID),
@@ -541,7 +540,7 @@ func (s *AuthService) RefreshToken(ctx context.Context, refreshToken string) (st
 	hashedRefreshToken := util.HashSHA256String(refreshToken)
 	refreshKey := fmt.Sprintf("refresh_token:%s", refreshTokenID)
 
-	storedHashedRefreshToken, err := s.redisRepo.Get(ctx, refreshKey)
+	storedHashedRefreshToken, err := s.cacheStore.Get(ctx, refreshKey)
 	if err != nil {
 		logger.Warn("Failed to get refresh token from Redis, fallback to PostgreSQL",
 			zap.String("refresh_token_id", refreshTokenID),
@@ -601,21 +600,21 @@ func (s *AuthService) RefreshToken(ctx context.Context, refreshToken string) (st
 		return "", "", util.New(500, "SESSION_UPDATE_FAILED", "Failed to update session", err.Error(), nil)
 	}
 
-	if err := s.redisRepo.Set(ctx, newRefreshKey, newHashedRefreshToken, refreshDuration); err != nil {
+	if err := s.cacheStore.Set(ctx, newRefreshKey, newHashedRefreshToken, refreshDuration); err != nil {
 		logger.Warn("Failed to save new refresh token to Redis",
 			zap.String("refresh_token_id", newRefreshTokenID),
 			zap.Error(err),
 		)
 	}
 
-	if err := s.redisRepo.Set(ctx, sessionKey, userID, refreshDuration); err != nil {
+	if err := s.cacheStore.Set(ctx, sessionKey, userID, refreshDuration); err != nil {
 		logger.Warn("Failed to save session to Redis",
 			zap.Uint("session_id", userSession.ID),
 			zap.Error(err),
 		)
 	}
 
-	if err := s.redisRepo.Del(ctx, oldRefreshKey); err != nil {
+	if err := s.cacheStore.Del(ctx, oldRefreshKey); err != nil {
 		logger.Warn("Failed to delete old refresh token from Redis",
 			zap.String("refresh_token_id", refreshTokenID),
 			zap.Error(err),
@@ -668,13 +667,13 @@ func (s *AuthService) Logout(ctx context.Context, refreshToken string) error {
 		sessionKey := fmt.Sprintf("session:%d", userSession.ID)
 		userSessionKey := fmt.Sprintf("user_session:%d", userID)
 
-		if err := s.redisRepo.Del(ctx, refreshKey); err != nil {
+		if err := s.cacheStore.Del(ctx, refreshKey); err != nil {
 			logger.Warn("Failed to delete refresh token from Redis", zap.Error(err))
 		}
-		if err := s.redisRepo.Del(ctx, sessionKey); err != nil {
+		if err := s.cacheStore.Del(ctx, sessionKey); err != nil {
 			logger.Warn("Failed to delete session data from Redis", zap.Error(err))
 		}
-		if err := s.redisRepo.SRem(ctx, userSessionKey, userSession.ID); err != nil {
+		if err := s.cacheStore.SRem(ctx, userSessionKey, userSession.ID); err != nil {
 			logger.Warn("Failed to remove user session ID from Redis set", zap.Error(err))
 		}
 
@@ -690,15 +689,15 @@ func (s *AuthService) Logout(ctx context.Context, refreshToken string) error {
 	sessionKey := fmt.Sprintf("session:%d", userSession.ID)
 	userSessionKey := fmt.Sprintf("user_session:%d", userID)
 
-	if err := s.redisRepo.Del(ctx, refreshKey); err != nil {
+	if err := s.cacheStore.Del(ctx, refreshKey); err != nil {
 		logger.Warn("Failed to delete refresh token from Redis", zap.Error(err))
 	}
 
-	if err := s.redisRepo.Del(ctx, sessionKey); err != nil {
+	if err := s.cacheStore.Del(ctx, sessionKey); err != nil {
 		logger.Warn("Failed to delete session data from Redis", zap.Error(err))
 	}
 
-	if err := s.redisRepo.SRem(ctx, userSessionKey, userSession.ID); err != nil {
+	if err := s.cacheStore.SRem(ctx, userSessionKey, userSession.ID); err != nil {
 		logger.Warn("Failed to remove user session ID from Redis set", zap.Error(err))
 	}
 
@@ -766,7 +765,7 @@ func (s *AuthService) ForgotPasswordEmailVerification(ctx context.Context, req d
 
 	if user != nil {
 		existingRedisKey := fmt.Sprintf("forgot_password:%s", req.Email)
-		remainingTime, err := s.redisRepo.TTL(ctx, existingRedisKey)
+		remainingTime, err := s.cacheStore.TTL(ctx, existingRedisKey)
 		if err == nil && remainingTime > 0 {
 			return util.New(
 				429,
@@ -786,7 +785,7 @@ func (s *AuthService) ForgotPasswordEmailVerification(ctx context.Context, req d
 		}
 
 		redisKey := fmt.Sprintf("forgot_password:%s", req.Email)
-		err = s.redisRepo.Set(ctx, redisKey, verificationCode, 300*time.Second)
+		err = s.cacheStore.Set(ctx, redisKey, verificationCode, 300*time.Second)
 		if err != nil {
 			logger.Error("Failed to save verification code to Redis", zap.Error(err))
 			return util.New(500, "CODE_GENERATION_FAILED", "Failed to generate verification code", err.Error(), nil)
@@ -824,7 +823,7 @@ func (s *AuthService) SendRegistrationVerificationEmail(ctx context.Context, use
 	}
 
 	redisKey := fmt.Sprintf("link:%d", user.ID)
-	err = s.redisRepo.Set(ctx, redisKey, linkJSON, 300*time.Second)
+	err = s.cacheStore.Set(ctx, redisKey, linkJSON, 300*time.Second)
 	if err != nil {
 		logger.Error("Failed to save verification link to Redis", zap.Error(err))
 		return util.New(500, "REDIS_SAVE_FAILED", "Failed to save verification code to Redis", err.Error(), nil)
@@ -837,7 +836,7 @@ func (s *AuthService) SendRegistrationVerificationEmail(ctx context.Context, use
 
 func (s *AuthService) VerifyRegistrationCode(ctx context.Context, code1, code2 string, userID uint) (*userDTO.AuthUser, error) {
 	redisKey := fmt.Sprintf("link:%d", userID)
-	linkData, err := s.redisRepo.Get(ctx, redisKey)
+	linkData, err := s.cacheStore.Get(ctx, redisKey)
 	if err != nil {
 		logger.Error("Failed to get verification link from Redis", zap.Error(err))
 		return nil, util.New(500, "REDIS_GET_FAILED", "Failed to retrieve verification code", err.Error(), nil)
@@ -858,7 +857,7 @@ func (s *AuthService) VerifyRegistrationCode(ctx context.Context, code1, code2 s
 		return nil, err
 	}
 
-	if err := s.redisRepo.Del(ctx, redisKey); err != nil {
+	if err := s.cacheStore.Del(ctx, redisKey); err != nil {
 		logger.Warn("Failed to delete verification link from Redis", zap.Error(err))
 	}
 
@@ -867,7 +866,7 @@ func (s *AuthService) VerifyRegistrationCode(ctx context.Context, code1, code2 s
 
 func (s *AuthService) VerifyForgotPasswordCode(ctx context.Context, code, email string) error {
 	redisKey := fmt.Sprintf("forgot_password:%s", email)
-	storedCode, err := s.redisRepo.Get(ctx, redisKey)
+	storedCode, err := s.cacheStore.Get(ctx, redisKey)
 	if err != nil {
 		logger.Error("Failed to get verification code from Redis", zap.Error(err))
 		return util.New(500, "REDIS_GET_FAILED", "Failed to retrieve verification code", err.Error(), nil)
