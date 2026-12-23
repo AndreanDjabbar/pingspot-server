@@ -22,6 +22,7 @@ import (
 	cronWorker "pingspot/internal/worker/cron_worker"
 
 	redisInfra "pingspot/internal/infrastructure/redis"
+	idempotentRepository "pingspot/internal/infrastructure/idempotency/repository"
 
 	"github.com/hibiken/asynq"
 	"github.com/redis/go-redis/v9"
@@ -37,6 +38,7 @@ type Dependencies struct {
 	NotificationHandler *notificationHandler.NotificationHandler
 	TaskHandler         *asynqWorker.TaskHandler
 	CronHandler         *cronWorker.CronHandler
+	IdempotencyRepo     idempotentRepository.IdempotencyRepository
 }
 
 func NewDependencies(
@@ -66,6 +68,7 @@ func NewDependencies(
 	notificationRepo := notificationRepository.NewNotificationRepository(postgreDB)
 
 	redisRepo := redisInfra.NewCacheRepository(redisClient)
+	idempotencyRepo := idempotentRepository.NewIdempotencyRepository(postgreDB)
 
 	taskServ := taskService.NewTaskService(asynqClient)
 	userServ := userService.NewUserService(txManager, userRepo, userProfileRepo, userSessionRepo)
@@ -109,5 +112,6 @@ func NewDependencies(
 		NotificationHandler: notificationH,
 		TaskHandler:         taskH,
 		CronHandler:         cronH,
+		IdempotencyRepo:     idempotencyRepo,
 	}
 }

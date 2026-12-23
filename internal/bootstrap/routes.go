@@ -15,7 +15,7 @@ func NewRoutes(app *fiber.App, deps *Dependencies) {
 
     authRouter.Register(api, deps.AuthHandler)
     userRouter.Register(api, deps.UserHandler)
-    socialRouter.Register(api, deps.SocialHandler)
-    reportRouter.Register(api, deps.ReportHandler)
+    socialRouter.Register(api, deps.SocialHandler, deps.IdempotencyRepo)
+    reportRouter.Register(api, deps.ReportHandler, deps.IdempotencyRepo)
     notificationRouter.Register(api, deps.NotificationHandler)
 }

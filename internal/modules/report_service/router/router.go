@@ -3,18 +3,13 @@ package router
 import (
 	
 	"pingspot/internal/modules/report_service/handler"
-	"pingspot/internal/infrastructure/database"
 	"pingspot/internal/middleware"
-	idempotentRepository "pingspot/internal/infrastructure/idempotency/repository"
 	"time"
 
 	"github.com/gofiber/fiber/v2"
 )
 
-func Register(apiRoute fiber.Router, reportHandler *handler.ReportHandler) {
-	postgreDB := database.GetPostgresDB()
-	idempotencyRepo := idempotentRepository.NewIdempotencyRepository(postgreDB)
-
+func Register(apiRoute fiber.Router, reportHandler *handler.ReportHandler, idempotencyStore middleware.IdempotencyStore) {
 	reportRoute := apiRoute.Group("/report", middleware.ValidateAccessToken())
 
 	reportRoute.Post("/",
@@ -24,7 +19,7 @@ func Register(apiRoute fiber.Router, reportHandler *handler.ReportHandler) {
 			MaxRequests: 8,
 			KeyPrefix:   "create_report",
 		})),
-		middleware.IdempotencyMiddleware(idempotencyRepo),
+		middleware.IdempotencyMiddleware(idempotencyStore),
 		reportHandler.CreateReportHandler,
 	)
 
@@ -64,7 +59,7 @@ func Register(apiRoute fiber.Router, reportHandler *handler.ReportHandler) {
 			MaxRequests: 30,
 			KeyPrefix:   "create_report_reaction",
 		})),
-		middleware.IdempotencyMiddleware(idempotencyRepo),
+		middleware.IdempotencyMiddleware(idempotencyStore),
 		reportHandler.ReactionReportHandler,
 	)
 
@@ -75,7 +70,7 @@ func Register(apiRoute fiber.Router, reportHandler *handler.ReportHandler) {
 			MaxRequests: 30,
 			KeyPrefix:   "create_report_vote",
 		})),
-		middleware.IdempotencyMiddleware(idempotencyRepo),
+		middleware.IdempotencyMiddleware(idempotencyStore),
 		reportHandler.VoteReportHandler,
 	)
 
@@ -85,7 +80,7 @@ func Register(apiRoute fiber.Router, reportHandler *handler.ReportHandler) {
 			MaxRequests: 30,
 			KeyPrefix:   "upload_progress_report",
 		})),
-		middleware.IdempotencyMiddleware(idempotencyRepo),
+		middleware.IdempotencyMiddleware(idempotencyStore),
 		reportHandler.UploadProgressReportHandler,
 	)
 
@@ -114,7 +109,7 @@ func Register(apiRoute fiber.Router, reportHandler *handler.ReportHandler) {
 			MaxRequests: 50,
 			KeyPrefix:   "create_report_comment",
 		})),
-		middleware.IdempotencyMiddleware(idempotencyRepo),
+		middleware.IdempotencyMiddleware(idempotencyStore),
 		reportHandler.CreateReportCommentHandler,
 	)
 

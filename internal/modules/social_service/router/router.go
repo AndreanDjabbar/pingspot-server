@@ -1,8 +1,6 @@
 package router
 
 import (
-	"pingspot/internal/infrastructure/database"
-	idempotentRepository "pingspot/internal/infrastructure/idempotency/repository"
 	"pingspot/internal/middleware"
 	"pingspot/internal/modules/social_service/handler"
 	"time"
@@ -10,9 +8,7 @@ import (
 	"github.com/gofiber/fiber/v2"
 )
 
-func Register(apiRoute fiber.Router, socialHandler *handler.SocialHandler) {
-	db := database.GetPostgresDB()
-	idempotencyRepo := idempotentRepository.NewIdempotencyRepository(db)
+func Register(apiRoute fiber.Router, socialHandler *handler.SocialHandler, idempotencyStore middleware.IdempotencyStore) {
 
 	followRoute := apiRoute.Group("/social/follow", middleware.ValidateAccessToken())
 
@@ -23,7 +19,7 @@ func Register(apiRoute fiber.Router, socialHandler *handler.SocialHandler) {
 			MaxRequests: 50,
 			KeyPrefix:   "follow",
 		})),
-		middleware.IdempotencyMiddleware(idempotencyRepo),
+		middleware.IdempotencyMiddleware(idempotencyStore),
 		socialHandler.FollowHandler,
 	)
 
