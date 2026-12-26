@@ -60,6 +60,7 @@ services:
       interval: 5s
       timeout: 5s
       retries: 5
+      
   pingspot-mongodb:
     image: mongo:7.0
     container_name: pingspot_mongodb
