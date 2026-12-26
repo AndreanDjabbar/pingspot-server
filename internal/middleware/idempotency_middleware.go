@@ -6,17 +6,17 @@ import (
 	"errors"
 	"strings"
 
-	"pingspot/internal/model"
-	"pingspot/internal/repository"
-	"pingspot/internal/util"
-
 	"github.com/gofiber/fiber/v2"
 	"gorm.io/gorm"
+
+	idempotencyModel "pingspot/internal/infrastructure/idempotency/model"
+	idempotencyRepository "pingspot/internal/infrastructure/idempotency/repository"
+	"pingspot/internal/util"
 )
 
 const idempotencyKeyHeader = "Idempotency-Key"
 
-func IdempotencyMiddleware(repo repository.IdempotencyRepository) fiber.Handler {
+func IdempotencyMiddleware(store IdempotencyStore) fiber.Handler {
 	return func(c *fiber.Ctx) error {
 		key := strings.TrimSpace(c.Get(idempotencyKeyHeader))
 		if key == "" {
@@ -36,7 +36,7 @@ func IdempotencyMiddleware(repo repository.IdempotencyRepository) fiber.Handler 
 		hash := sha256.Sum256(c.Body())
 		requestHash := hex.EncodeToString(hash[:])
 
-		record, err := repo.Get(c.UserContext(), userID, key, method, route)
+		record, err := store.Get(c.UserContext(), userID, key, method, route)
 		if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
 			return util.ResponseError(c, fiber.StatusInternalServerError, "Idempotency lookup failed", "", err.Error())
 		}
@@ -57,7 +57,7 @@ func IdempotencyMiddleware(repo repository.IdempotencyRepository) fiber.Handler 
 			return c.Send(*record.ResponseBody)
 		}
 
-		record = &model.IdempotencyRecord{
+		record = &idempotencyModel.IdempotencyRecord{
 			UserID:         userID,
 			IdempotencyKey: key,
 			Method:         method,
@@ -65,12 +65,12 @@ func IdempotencyMiddleware(repo repository.IdempotencyRepository) fiber.Handler 
 			RequestHash:    requestHash,
 			Status:         "PROCESSING",
 		}
-		if err := repo.Create(c.UserContext(), record); err != nil {
-			if !errors.Is(err, repository.ErrIdempotencyRecordConflict) {
+		if err := store.Create(c.UserContext(), record); err != nil {
+			if !errors.Is(err, idempotencyRepository.ErrIdempotencyRecordConflict) {
 				return util.ResponseError(c, fiber.StatusInternalServerError, "Idempotency reservation failed", "", err.Error())
 			}
 
-			existing, getErr := repo.Get(c.UserContext(), userID, key, method, route)
+			existing, getErr := store.Get(c.UserContext(), userID, key, method, route)
 			if getErr != nil {
 				return util.ResponseError(c, fiber.StatusInternalServerError, "Idempotency lookup failed", "", getErr.Error())
 			}
@@ -83,7 +83,7 @@ func IdempotencyMiddleware(repo repository.IdempotencyRepository) fiber.Handler 
 
 		err = c.Next()
 		if err != nil {
-			if deleteErr := repo.Delete(c.UserContext(), record.ID); deleteErr != nil {
+			if deleteErr := store.Delete(c.UserContext(), record.ID); deleteErr != nil {
 				return util.New(fiber.StatusInternalServerError, "IDEMPOTENCY_CLEANUP_FAILED", "Failed to clean up idempotency record", deleteErr.Error(), nil)
 			}
 			return err
@@ -93,7 +93,7 @@ func IdempotencyMiddleware(repo repository.IdempotencyRepository) fiber.Handler 
 		if len(body) == 0 {
 			body = []byte("null")
 		}
-		if err := repo.Complete(c.UserContext(), record.ID, c.Response().StatusCode(), body); err != nil {
+		if err := store.Complete(c.UserContext(), record.ID, c.Response().StatusCode(), body); err != nil {
 			return util.New(fiber.StatusInternalServerError, "IDEMPOTENCY_COMPLETION_FAILED", "Failed to save idempotency response", err.Error(), nil)
 		}
 		return nil

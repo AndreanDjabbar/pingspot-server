@@ -1,0 +1,400 @@
+package handler
+
+import (
+	"context"
+	"fmt"
+	"net/http"
+	"pingspot/internal/modules/auth_service/dto"
+	"pingspot/internal/modules/auth_service/service"
+	"pingspot/internal/modules/auth_service/validation"
+	"pingspot/internal/logger"
+	"pingspot/internal/util"
+	"strconv"
+
+	"github.com/gofiber/fiber/v2"
+	"github.com/markbates/goth/gothic"
+	"go.uber.org/zap"
+)
+
+type AuthHandler struct {
+	authService *service.AuthService
+}
+
+func NewAuthHandler(authService *service.AuthService) *AuthHandler {
+	return &AuthHandler{authService: authService}
+}
+
+func getAccessTokenAge() int {
+	ageStr := util.AccessTokenAge()
+	age, err := strconv.Atoi(ageStr)
+	if err != nil || age <= 0 {
+		return 1200
+	}
+	return age
+}
+
+func getRefreshTokenAge() int {
+	ageStr := util.RefreshTokenAge()
+	age, err := strconv.Atoi(ageStr)
+	if err != nil || age <= 0 {
+		return 604800
+	}
+	return age
+}
+
+func (h *AuthHandler) RegisterHandler(c *fiber.Ctx) error {
+	ctx := c.UserContext()
+
+	var req dto.RegisterRequest
+	if err := c.BodyParser(&req); err != nil {
+		logger.Error("Failed to parse request body", zap.Error(err))
+		return util.ResponseError(c, 400, "Invalid request body format", "", err.Error())
+	}
+
+	if err := validation.Validate.Struct(req); err != nil {
+		errors := validation.FormatRegisterValidationErrors(err)
+		logger.Error("Validation failed", zap.Error(err))
+		return util.ResponseError(c, 400, "Validation failed", "errors", errors)
+	}
+	user, err := h.authService.Register(ctx, req, false)
+	if err != nil {
+		logger.Error("Registration failed", zap.Error(err))
+		if appErr, ok := err.(*util.AppError); ok {
+			return util.ResponseError(c, appErr.StatusCode, appErr.Message, "error_code", appErr.Code)
+		}
+		return util.ResponseError(c, 500, "Registration failed", "", err.Error())
+	}
+
+	if err := h.authService.SendRegistrationVerificationEmail(ctx, user); err != nil {
+		logger.Error("Failed to send verification email", zap.Error(err))
+		if appErr, ok := err.(*util.AppError); ok {
+			return util.ResponseError(c, appErr.StatusCode, appErr.Message, "error_code", appErr.Code)
+		}
+		return util.ResponseError(c, 500, "Failed to send verification email", "", err.Error())
+	}
+
+	logger.Info("User registered successfully", zap.String("user_id", fmt.Sprintf("%d", user.ID)))
+
+	return util.ResponseSuccess(c, 200, "Registration successful. Please check your email to verify your account", "data", nil)
+}
+
+func (h *AuthHandler) VerificationHandler(c *fiber.Ctx) error {
+	ctx := c.UserContext()
+	code1 := c.Query("code1")
+	userId := c.Query("userId")
+	code2 := c.Query("code2")
+
+	if code1 == "" || userId == "" || code2 == "" {
+		return util.ResponseError(c, 400, "Incomplete parameters", "", nil)
+	}
+
+	userIdUint, err := strconv.ParseUint(userId, 10, 32)
+	if err != nil {
+		logger.Error("Invalid user ID format", zap.Error(err))
+		return util.ResponseError(c, 400, "Invalid user ID", "", err.Error())
+	}
+
+	user, err := h.authService.VerifyRegistrationCode(ctx, code1, code2, uint(userIdUint))
+	if err != nil {
+		logger.Error("Verification failed", zap.Error(err))
+		if appErr, ok := err.(*util.AppError); ok {
+			return util.ResponseError(c, appErr.StatusCode, appErr.Message, "error_code", appErr.Code)
+		}
+		return util.ResponseError(c, 500, "Verification failed", "", err.Error())
+	}
+
+	return util.ResponseSuccess(c, 200, "Account verified successfully", "data", dto.VerificationResponse{
+		Username: user.Username,
+		Email:    user.Email,
+		FullName: user.FullName,
+	})
+}
+
+func (h *AuthHandler) LoginHandler(c *fiber.Ctx) error {
+	ctx := c.UserContext()
+	var req dto.LoginRequest
+	if err := c.BodyParser(&req); err != nil {
+		logger.Error("Failed to parse request body", zap.Error(err))
+		return util.ResponseError(c, 400, "Invalid request body format", "", err.Error())
+	}
+
+	if err := validation.Validate.Struct(req); err != nil {
+		errors := validation.FormatLoginValidationErrors(err)
+		logger.Error("Validation failed", zap.Error(err))
+		return util.ResponseError(c, 400, "Validation failed", "errors", errors)
+	}
+
+	userIP := util.GetClientIP(c)
+	userAgent := util.GetUserAgent(c)
+
+	req.IPAddress = userIP
+	req.UserAgent = userAgent
+
+	_, accessToken, refreshToken, err := h.authService.Login(ctx, req)
+	if err != nil {
+		logger.Error("Login failed", zap.Error(err))
+		if appErr, ok := err.(*util.AppError); ok {
+			return util.ResponseError(c, appErr.StatusCode, appErr.Message, "error_code", appErr.Code)
+		}
+		return util.ResponseError(c, 401, "Login failed", "", err.Error())
+	}
+
+	c.Cookie(&fiber.Cookie{
+		Name:     "access_token",
+		Value:    accessToken,
+		HTTPOnly: true,
+		Secure:   true,
+		SameSite: fiber.CookieSameSiteLaxMode,
+		Domain:   "",
+		Path:     "/",
+		MaxAge:   getAccessTokenAge(),
+	})
+
+	c.Cookie(&fiber.Cookie{
+		Name:     "refresh_token",
+		Value:    refreshToken,
+		HTTPOnly: true,
+		Secure:   true,
+		SameSite: fiber.CookieSameSiteLaxMode,
+		Domain:   "",
+		Path:     "/",
+		MaxAge:   getRefreshTokenAge(),
+	})
+
+	return util.ResponseSuccess(c, 200, "Login successful", "data", dto.LoginResponse{
+		AccessToken: accessToken,
+		ExpiresIn:   int64(getAccessTokenAge()),
+	})
+}
+
+func (h *AuthHandler) OAuthLoginHandler(provider string) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		logger.Info("OAUTH LOGIN HANDLER", zap.String("provider", provider))
+		r = r.WithContext(context.WithValue(context.Background(), "provider", provider))
+		gothic.BeginAuthHandler(w, r)
+	}
+}
+
+func (h *AuthHandler) GoogleLoginHandler(w http.ResponseWriter, r *http.Request) {
+	h.OAuthLoginHandler("google")(w, r)
+}
+
+func (h *AuthHandler) OAuthCallbackHandler(provider string) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		logger.Info("OAUTH CALLBACK HANDLER", zap.String("provider", provider))
+		r = r.WithContext(context.WithValue(context.Background(), "provider", provider))
+		user, err := gothic.CompleteUserAuth(w, r)
+		if err != nil {
+			logger.Error("OAuth authentication failed", zap.String("provider", provider), zap.Error(err))
+			http.Error(w, "Authentication failed", http.StatusUnauthorized)
+			return
+		}
+
+		email := user.Email
+		fullName := user.Name
+		nickName := user.RawData["given_name"].(string)
+		if nickName == "" {
+			nickName = user.RawData["name"].(string)
+		}
+		providerId := user.RawData["id"].(string)
+
+		userIP := util.GetHTTPClientIP(r)
+		userAgent := util.GetHTTPUserAgent(r)
+
+		ctx := r.Context()
+		accessToken, refreshToken, err := h.authService.HandleOAuthCallback(ctx, email, fullName, nickName, user.Name, providerId, provider, userIP, userAgent)
+		if err != nil {
+			logger.Error("OAuth callback handler failed", zap.String("provider", provider), zap.Error(err))
+			if appErr, ok := err.(*util.AppError); ok {
+				http.Error(w, appErr.Message, appErr.StatusCode)
+			} else {
+				http.Error(w, "An error occurred", http.StatusInternalServerError)
+			}
+			return
+		}
+
+		http.SetCookie(w, &http.Cookie{
+			Name:     "access_token",
+			Value:    accessToken,
+			HttpOnly: true,
+			Secure:   true,
+			SameSite: http.SameSiteLaxMode,
+			Path:     "/",
+			MaxAge:   getAccessTokenAge(),
+		})
+
+		http.SetCookie(w, &http.Cookie{
+			Name:     "refresh_token",
+			Value:    refreshToken,
+			HttpOnly: true,
+			Secure:   true,
+			SameSite: http.SameSiteLaxMode,
+			Path:     "/",
+			MaxAge:   getRefreshTokenAge(),
+		})
+
+		http.Redirect(w, r, fmt.Sprintf("%s/%s?status=%d", util.ClientURL(), provider, http.StatusAccepted), http.StatusFound)
+	}
+}
+
+func (h *AuthHandler) GoogleCallbackHandler(w http.ResponseWriter, r *http.Request) {
+	h.OAuthCallbackHandler("google")(w, r)
+}
+
+func (h *AuthHandler) ForgotPasswordEmailVerificationHandler(c *fiber.Ctx) error {
+	ctx := c.UserContext()
+	var req dto.ForgotPasswordEmailVerificationRequest
+	if err := c.BodyParser(&req); err != nil {
+		logger.Error("Failed to parse request body", zap.Error(err))
+		return util.ResponseError(c, 400, "Invalid request body format", "", err.Error())
+	}
+	if err := validation.Validate.Struct(req); err != nil {
+		errors := validation.FormatForgotPasswordEmailVerificationValidationErrors(err)
+		logger.Error("Validation failed", zap.Error(err))
+		return util.ResponseError(c, 400, "Validation failed", "errors", errors)
+	}
+
+	err := h.authService.ForgotPasswordEmailVerification(ctx, req)
+	if err != nil {
+		logger.Error("Forgot password email verification failed", zap.Error(err))
+		if appErr, ok := err.(*util.AppError); ok {
+			return util.ResponseError(c, appErr.StatusCode, appErr.Message, "errors", appErr.ErrorData)
+		}
+		return util.ResponseError(c, 500, "Failed to process request", "", err.Error())
+	}
+
+	return util.ResponseSuccess(c, 200, "Please check your email to verify the password reset", "data", nil)
+}
+
+func (h *AuthHandler) ForgotPasswordLinkVerificationHandler(c *fiber.Ctx) error {
+	ctx := c.UserContext()
+	code := c.Query("code")
+	email := c.Query("email")
+
+	if code == "" || email == "" {
+		return util.ResponseError(c, 400, "Incomplete parameters", "", nil)
+	}
+
+	if err := h.authService.VerifyForgotPasswordCode(ctx, code, email); err != nil {
+		logger.Error("Forgot password code verification failed", zap.Error(err))
+		if appErr, ok := err.(*util.AppError); ok {
+			return util.ResponseError(c, appErr.StatusCode, appErr.Message, "error_code", appErr.Code)
+		}
+		return util.ResponseError(c, 500, "Failed to verify code", "", err.Error())
+	}
+
+	return util.ResponseSuccess(c, 200, "Verification link processed successfully", "data", dto.ForgotPasswordLinkVerificationResponse{
+		Email: email,
+	})
+}
+
+func (h *AuthHandler) RefreshTokenHandler(c *fiber.Ctx) error {
+	ctx := c.UserContext()
+	refreshToken := c.Cookies("refresh_token")
+	if refreshToken == "" {
+		return util.ResponseError(c, 401, "Refresh token not found", "", "You must log in first")
+	}
+
+	newAccessToken, newRefreshToken, err := h.authService.RefreshToken(ctx, refreshToken)
+	if err != nil {
+		logger.Error("Failed to refresh tokens", zap.Error(err))
+		if appErr, ok := err.(*util.AppError); ok {
+			if appErr.StatusCode == 401 {
+				util.ClearAuthCookies(c)
+			}
+			return util.ResponseError(c, appErr.StatusCode, appErr.Message, "error_code", appErr.Code)
+		}
+		return util.ResponseError(c, 500, "Failed to refresh token", "", err.Error())
+	}
+
+	c.Cookie(&fiber.Cookie{
+		Name:     "access_token",
+		Value:    newAccessToken,
+		HTTPOnly: true,
+		Secure:   true,
+		SameSite: fiber.CookieSameSiteLaxMode,
+		Domain:   "",
+		Path:     "/",
+		MaxAge:   getAccessTokenAge(),
+	})
+
+	c.Cookie(&fiber.Cookie{
+		Name:     "refresh_token",
+		Value:    newRefreshToken,
+		HTTPOnly: true,
+		Secure:   true,
+		SameSite: fiber.CookieSameSiteLaxMode,
+		Domain:   "",
+		Path:     "/",
+		MaxAge:   getRefreshTokenAge(),
+	})
+
+	return util.ResponseSuccess(c, 200, "Token refreshed successfully", "data", dto.RefreshTokenResponse{
+		AccessToken: newAccessToken,
+		ExpiresIn:   int64(getAccessTokenAge()),
+	})
+}
+
+func (h *AuthHandler) ForgotPasswordResetPasswordHandler(c *fiber.Ctx) error {
+	ctx := c.UserContext()
+	var req dto.ForgotPasswordResetPasswordRequest
+	if err := c.BodyParser(&req); err != nil {
+		logger.Error("Failed to parse request body", zap.Error(err))
+		return util.ResponseError(c, 400, "Invalid request body format", "", err.Error())
+	}
+	if err := validation.Validate.Struct(req); err != nil {
+		errors := validation.FormatForgotPasswordResetPasswordValidationErrors(err)
+		logger.Error("Validation failed", zap.Error(err))
+		return util.ResponseError(c, 400, "Validation failed", "errors", errors)
+	}
+
+	if err := h.authService.ResetPassword(ctx, req.Email, req.Password); err != nil {
+		logger.Error("Failed to reset password", zap.Error(err))
+		if appErr, ok := err.(*util.AppError); ok {
+			return util.ResponseError(c, appErr.StatusCode, appErr.Message, "error_code", appErr.Code)
+		}
+		return util.ResponseError(c, 500, "Failed to update password", "", err.Error())
+	}
+
+	return util.ResponseSuccess(c, 200, "Password updated successfully. Please log in with your updated credentials", "data", nil)
+}
+
+func (h *AuthHandler) LogoutHandler(c *fiber.Ctx) error {
+	ctx := c.UserContext()
+	refreshToken := c.Cookies("refresh_token")
+	if refreshToken == "" {
+		return util.ResponseError(c, 401, "Refresh token not found", "", "You must log in first")
+	}
+
+	if err := h.authService.Logout(ctx, refreshToken); err != nil {
+		logger.Error("Failed to logout user", zap.Error(err))
+		if appErr, ok := err.(*util.AppError); ok {
+			return util.ResponseError(c, appErr.StatusCode, appErr.Message, "error_code", appErr.Code)
+		}
+		return util.ResponseError(c, 500, "Logout failed", "", err.Error())
+	}
+
+	c.Cookie(&fiber.Cookie{
+		Name:     "access_token",
+		Value:    "",
+		HTTPOnly: true,
+		Secure:   true,
+		SameSite: fiber.CookieSameSiteLaxMode,
+		Domain:   "",
+		MaxAge:   -1,
+		Path:     "/",
+	})
+
+	c.Cookie(&fiber.Cookie{
+		Name:     "refresh_token",
+		Value:    "",
+		HTTPOnly: true,
+		Secure:   true,
+		SameSite: fiber.CookieSameSiteLaxMode,
+		Domain:   "",
+		MaxAge:   -1,
+		Path:     "/",
+	})
+
+	return util.ResponseSuccess(c, 200, "Logout successful", "data", nil)
+}

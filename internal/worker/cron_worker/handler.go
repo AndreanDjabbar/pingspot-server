@@ -3,41 +3,39 @@ package cron_worker
 import (
 	"context"
 	"fmt"
-	"pingspot/internal/domain/report_service/repository"
 	"pingspot/internal/logger"
-	"pingspot/internal/model"
 	"pingspot/internal/task"
 	"pingspot/internal/util"
 	"time"
-
-	"gorm.io/gorm"
 )
 
-type cronHandler struct {
-	db           *gorm.DB
-	reportRepo   repository.ReportRepository
-	tasksService task.TaskService
+type CronHandler struct {
+	reportService ReportService
+	userService   UserService
+	tasksService  task.TaskService
 }
 
-func newCronHandler(db *gorm.DB, reportRepo repository.ReportRepository, tasksService task.TaskService) *cronHandler {
-	return &cronHandler{
-		db:           db,
-		reportRepo:   reportRepo,
-		tasksService: tasksService,
+func NewCronHandler(reportService ReportService, userService UserService, tasksService task.TaskService) *CronHandler {
+	return &CronHandler{
+		reportService: reportService,
+		userService:   userService,
+		tasksService:  tasksService,
 	}
 }
 
-func getAutoResolvedRemainingDay(report model.Report) int {
-    potentiallyResolvedAt := time.Unix(*report.PotentiallyResolvedAt, 0)
-    autoResolveTime := potentiallyResolvedAt.Add(7 * 24 * time.Hour)
-    now := time.Now()
-    remaining := autoResolveTime.Sub(now)
-    if remaining <= 0 {
-        return 0
-    }
+func getAutoResolvedRemainingDay(potentiallyResolvedAt *int64) int {
+	if potentiallyResolvedAt == nil {
+		return 0
+	}
+	autoResolveTime := time.Unix(*potentiallyResolvedAt, 0).Add(7 * 24 * time.Hour)
+	now := time.Now()
+	remaining := autoResolveTime.Sub(now)
+	if remaining <= 0 {
+		return 0
+	}
 
-    daysLeft := int(remaining.Hours() / 24)
-    return daysLeft
+	daysLeft := int(remaining.Hours() / 24)
+	return daysLeft
 }
 
 func sendAutoResolvedRemainingDayEmail(to, username, reportTitle, reportLink string, daysRemaining int) error {
@@ -145,11 +143,10 @@ func getAutoResolveRemainingDayEmailTemplate() string {
 </html>`
 }
 
-
-func (h *cronHandler) checkPotentiallyResolvedReport() error {
+func (h *CronHandler) checkPotentiallyResolvedReport() error {
 	logger.Info("Executing CheckPotentiallyResolvedReport cron job")
 	ctx := context.Background()
-	reports, err := h.reportRepo.GetByReportStatus(ctx, "POTENTIALLY_RESOLVED")
+	reports, err := h.reportService.GetReportsByStatus(ctx, "POTENTIALLY_RESOLVED")
 	if err != nil {
 		return fmt.Errorf("failed to get potentially resolved reports: %w", err)
 	}
@@ -160,22 +157,27 @@ func (h *cronHandler) checkPotentiallyResolvedReport() error {
 			continue
 		}
 
-		if report.User.Email == "" || report.User.Username == "" {
+		reportOwner, err := h.userService.GetAuthUserByID(ctx, report.UserID)
+		if err != nil {
+			logger.Error(fmt.Sprintf("failed to retrieve report owner for report ID %d: %v", report.ID, err))
+			continue
+		}
+		if reportOwner.Email == "" || reportOwner.Username == "" {
 			logger.Error(fmt.Sprintf("user data not properly loaded for report ID %d, skipping email", report.ID))
 			continue
 		}
-		remainingDay := getAutoResolvedRemainingDay(report)
+		remainingDay := getAutoResolvedRemainingDay(report.PotentiallyResolvedAt)
 		reportLink := fmt.Sprintf("%s/main/report/%d", util.ClientURL(), report.ID)
-		go sendAutoResolvedRemainingDayEmail(report.User.Email, report.User.Username, report.ReportTitle, reportLink, remainingDay)
+		go sendAutoResolvedRemainingDayEmail(reportOwner.Email, reportOwner.Username, report.ReportTitle, reportLink, remainingDay)
 	}
 	return nil
 }
 
-func (h *cronHandler) expireOldReports() error {
+func (h *CronHandler) expireOldReports() error {
 	logger.Info("Executing ExpireOldReports cron job")
 	ctx := context.Background()
 
-	reports, err := h.reportRepo.GetByReportStatus(ctx, "WAITING", "ON_PROGRESS")
+	reports, err := h.reportService.GetReportsByStatus(ctx, "WAITING", "ON_PROGRESS")
 	if err != nil {
 		return fmt.Errorf("failed to get reports for expiration check: %w", err)
 	}
@@ -186,57 +188,42 @@ func (h *cronHandler) expireOldReports() error {
 	for _, report := range *reports {
 		if report.LastUpdatedProgressAt != nil && report.LastUpdatedBy != "" {
 			if *report.LastUpdatedProgressAt <= threshold && report.LastUpdatedBy == "SYSTEM" {
-				tx := h.db.Begin()
-
-				report.ReportStatus = "EXPIRED"
-				report.LastUpdatedBy = "SYSTEM"
-				report.UpdatedAt = time.Now().Unix()
-
-				if _, err := h.reportRepo.UpdateTX(ctx, tx, &report); err != nil {
-					tx.Rollback()
+				expired, err := h.reportService.ExpireReportIfInactive(ctx, report.ID, threshold)
+				if err != nil {
 					logger.Error(fmt.Sprintf("Failed to expire report ID %d: %v", report.ID, err))
 					continue
 				}
-
-				if err := tx.Commit().Error; err != nil {
-					logger.Error(fmt.Sprintf("Failed to commit transaction for report ID %d: %v", report.ID, err))
-					continue
+				if expired {
+					logger.Info(fmt.Sprintf("Report ID %d has been marked as EXPIRED", report.ID))
 				}
-
-				logger.Info(fmt.Sprintf("Report ID %d has been marked as EXPIRED", report.ID))
 			}
 		}
 	}
 	return nil
 }
 
-func (h *cronHandler) hardDeleteOldReports() error {
+func (h *CronHandler) hardDeleteOldReports() error {
 	logger.Info("Executing HardDeleteOldReports cron job")
 	ctx := context.Background()
 
-	deletedReports, err := h.reportRepo.GetByIsDeleted(ctx, true)
+	deletedReports, err := h.reportService.GetSoftDeletedReports(ctx)
 	if err != nil {
 		return fmt.Errorf("failed to get soft-deleted reports: %w", err)
 	}
 
 	now := time.Now().Unix()
-	threshold := util.Int64PtrOrNil(now - (30 * 24 * 60 * 60))
+	threshold := now - (30 * 24 * 60 * 60)
 
 	for _, deletedReport := range deletedReports {
-		if deletedReport.DeletedAt != nil && threshold != nil && *deletedReport.DeletedAt <= *threshold {
-			tx := h.db.Begin()
-
-			if _, err := h.reportRepo.DeleteTX(ctx, tx, deletedReport); err != nil {
-				tx.Rollback()
+		if deletedReport.DeletedAt != nil && *deletedReport.DeletedAt <= threshold {
+			deleted, err := h.reportService.HardDeleteReportIfOlderThan(ctx, deletedReport.ID, threshold)
+			if err != nil {
 				logger.Error(fmt.Sprintf("Failed to hard delete report ID %d: %v", deletedReport.ID, err))
 				continue
 			}
-
-			if err := tx.Commit().Error; err != nil {
-				logger.Error(fmt.Sprintf("Failed to commit transaction for hard deleting report ID %d: %v", deletedReport.ID, err))
-				continue
+			if deleted {
+				logger.Info(fmt.Sprintf("Report ID %d has been hard deleted", deletedReport.ID))
 			}
-			logger.Info(fmt.Sprintf("Report ID %d has been hard deleted", deletedReport.ID))
 		}
 	}
 	return nil

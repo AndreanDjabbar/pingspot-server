@@ -1,20 +1,20 @@
 package server
 
 import (
+	"pingspot/internal/bootstrap"
 	"pingspot/internal/logger"
 	"pingspot/internal/middleware"
 	"pingspot/internal/util"
 
 	"github.com/gofiber/fiber/v2"
 	"github.com/gofiber/fiber/v2/middleware/cors"
-	"github.com/gofiber/swagger"
 )
 
 type FiberServer struct {
 	*fiber.App
 }
 
-func New() *FiberServer {
+func New(dependencies bootstrap.Dependencies) *FiberServer {
 	app := fiber.New(fiber.Config{
 		ServerHeader: "Pingspot Server",
 		AppName:      "Pingspot API Server",
@@ -37,13 +37,7 @@ func New() *FiberServer {
 	app.Use(middleware.LoggingMiddleware())
 	app.Use(middleware.GlobalRateLimiterMiddleware())
 
-	defaultRoute := app.Group("/pingspot/api")
-
-	if util.NodeEnv() == "development" {
-		defaultRoute.Get("/swagger/*", swagger.HandlerDefault)
-	}
-
-	RegisterRoutes(app)
+	bootstrap.NewRoutes(app, &dependencies)
 
 	return &FiberServer{
 		App: app,

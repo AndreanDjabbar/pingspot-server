@@ -1,23 +1,14 @@
 package cron_worker
 
 import (
-	reportRepo "pingspot/internal/domain/report_service/repository"
-	"pingspot/internal/infrastructure/database"
 	"pingspot/internal/logger"
-	"pingspot/internal/task"
 
-	"github.com/hibiken/asynq"
 	"github.com/robfig/cron/v3"
 	"go.uber.org/zap"
 )
 
-func StartCron(client *asynq.Client) {
+func StartCron(cronHandler *CronHandler) {
 	c := cron.New(cron.WithSeconds())
-	db := database.GetPostgresDB()
-	reportRepo := reportRepo.NewReportRepository(db)
-	tasksService := task.NewTaskService(client)
-
-	cronHandler := newCronHandler(db, reportRepo, tasksService)
 
 	_, err := c.AddFunc("0 0 11 * * *", func() {
 		err := cronHandler.checkPotentiallyResolvedReport()
